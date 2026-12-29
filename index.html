@@ -69,7 +69,7 @@
                   <span class="level-index">03</span><span class="level-name">THE SWITCHYARD</span><span class="level-check" aria-hidden="true">✓</span>
                 </button>
               </div>
-              <p class="level-description" id="level-description" aria-live="polite">A quiet start. Learn the controls and trace the first pressure line.</p>
+              <p class="level-description" id="level-description" aria-live="polite">A guided first mission: bring the boilers online, route steam, and restore the grid.</p>
             </div>
 
             <button class="start-button" id="start-game" type="button">
@@ -102,6 +102,13 @@
             <button class="hud-pause" id="pause-game" type="button" aria-label="Pause game">Ⅱ <span>PAUSE</span></button>
           </div>
         </div>
+
+        <section class="level-guide" id="level-guide" aria-label="Foundry lesson" hidden>
+          <p class="level-guide-phase" id="level-guide-phase">FIELD LESSON 01 / 10</p>
+          <h2 id="level-guide-title">Bring BOILER B online</h2>
+          <p id="level-guide-instruction">Activate the second boiler. Each machine activation spends energy.</p>
+          <p class="level-guide-status" id="level-guide-status" role="status" aria-live="polite"></p>
+        </section>
 
         <aside class="machine-dock" id="machine-dock" aria-label="Machine network controls" hidden>
           <div class="machine-dock-heading">

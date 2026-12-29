@@ -706,6 +706,53 @@ kbd {
   cursor: pointer;
 }
 
+.level-guide {
+  position: absolute;
+  z-index: 4;
+  top: 82px;
+  left: 22px;
+  width: min(330px, calc(100% - 44px));
+  padding: 11px 13px;
+  border: 1px solid #716044;
+  border-left: 3px solid #d5a74e;
+  background: rgb(17 21 19 / 94%);
+  box-shadow: 0 7px 22px rgb(0 0 0 / 42%), inset 0 1px rgb(255 255 255 / 5%);
+}
+
+.level-guide-phase {
+  margin: 0 0 5px;
+  color: #d5a74e;
+  font-family: var(--mono);
+  font-size: 0.48rem;
+  letter-spacing: 0.1em;
+}
+
+.level-guide h2 {
+  margin: 0;
+  color: #eee3ca;
+  font-family: var(--display);
+  font-size: 1.05rem;
+  letter-spacing: 0.045em;
+}
+
+.level-guide > p:not(.level-guide-phase) {
+  margin: 5px 0 0;
+  color: #c4c0b4;
+  font-size: 0.58rem;
+  line-height: 1.55;
+}
+
+.level-guide .level-guide-status {
+  color: #e8c879;
+  font-family: var(--mono);
+  font-size: 0.49rem;
+  letter-spacing: 0.035em;
+}
+
+.level-guide-status[data-state="ready"] {
+  color: #b6d790;
+}
+
 .machine-dock {
   position: absolute;
   z-index: 3;
@@ -1660,6 +1707,17 @@ kbd {
     bottom: 8px;
     left: 8px;
     padding: 8px;
+  }
+
+  .level-guide {
+    top: 88px;
+    left: 8px;
+    width: min(310px, calc(100% - 16px));
+    padding: 8px 10px;
+  }
+
+  .level-guide h2 {
+    font-size: 0.95rem;
   }
 
   .machine-dock-heading {
