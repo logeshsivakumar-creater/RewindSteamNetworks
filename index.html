@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#10151f">
+    <title>Canvas Game</title>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="game.js"></script>
+  </head>
+  <body>
+    <main class="game-shell">
+      <header class="game-header">
+        <p class="eyebrow">HTML5 CANVAS STARTER</p>
+        <h1>Canvas Game</h1>
+      </header>
+
+      <section class="game-frame" aria-label="Game area">
+        <canvas
+          id="game-canvas"
+          width="960"
+          height="540"
+          aria-label="Game canvas. Press Enter or click to start, use arrow keys or WASD to move, and press Escape to pause."
+          tabindex="0"
+        >
+          Your browser does not support the HTML5 canvas.
+        </canvas>
+      </section>
+
+      <p class="game-help">Enter or click to start · Arrow keys / WASD to move · Escape to pause</p>
+    </main>
+  </body>
+</html>
