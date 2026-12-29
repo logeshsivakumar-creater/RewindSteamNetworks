@@ -3,6 +3,9 @@ const GAME_HEIGHT = 600;
 const MAX_DELTA_SECONDS = 1 / 30;
 const MAX_STEAM_PRESSURE = 100;
 const MIN_VISIBLE_FLOW_RATE = 0.05;
+const MIN_SAFE_PRESSURE = 30;
+const MAX_SAFE_PRESSURE = 95;
+const PRESSURE_BALANCE_HOLD_SECONDS = 6;
 const PRESSURE_PORTS = Object.freeze({
   boiler: { input: false, output: true },
   "pressure-pipe": { input: true, output: true },
@@ -405,6 +408,7 @@ class NetworkMachine {
     this.outputPressure = 0;
     this.incomingFlow = 0;
     this.outgoingFlow = 0;
+    this.pressureCondition = "isolated";
   }
 
   toggle() {
@@ -842,6 +846,65 @@ class MachineNetwork {
     return true;
   }
 
+  getPressureSafetyReport() {
+    const connected = new Set();
+    const pending = this.machines.filter(
+      (machine) => machine.kind === "boiler" && machine.enabled,
+    );
+    for (const boiler of pending) {
+      connected.add(boiler.id);
+    }
+
+    while (pending.length > 0) {
+      const source = pending.shift();
+      for (const connection of this.connections) {
+        if (connection.from !== source.id) {
+          continue;
+        }
+        const target = this.byId.get(connection.to);
+        if (!this.isConnectionValid(connection, source, target) ||
+          !this.isConnectionOpen(source, target) ||
+          connected.has(target.id)) {
+          continue;
+        }
+        connected.add(target.id);
+        pending.push(target);
+      }
+    }
+
+    const pressureWarnings = [];
+    const isolatedMachines = [];
+    for (const machine of this.machines) {
+      if (!connected.has(machine.id)) {
+        machine.pressureCondition = "isolated";
+        isolatedMachines.push(machine);
+        continue;
+      }
+
+      const maxPressure = machine.kind === "boiler"
+        ? MAX_STEAM_PRESSURE
+        : MAX_SAFE_PRESSURE;
+      if (machine.pressure < MIN_SAFE_PRESSURE) {
+        machine.pressureCondition = "low";
+      } else if (machine.pressure > maxPressure) {
+        machine.pressureCondition = "high";
+      } else {
+        machine.pressureCondition = "safe";
+      }
+      if (machine.pressureCondition !== "safe") {
+        pressureWarnings.push(machine);
+      }
+    }
+
+    return {
+      connectedCount: connected.size,
+      totalMachines: this.machines.length,
+      isolatedMachines,
+      pressureWarnings,
+      isSafe: connected.size === this.machines.length && pressureWarnings.length === 0,
+    };
+  }
+
   hitTest(x, y) {
     return this.machines
       .map((machine) => ({
@@ -1137,6 +1200,7 @@ class FactoryEnvironment {
     this.drawWalkways(context);
     this.drawForegroundPipes(context);
     this.drawNetworkIndicators(context, network);
+    this.drawPressureWarnings(context, network);
     this.drawInteractionHighlight(context, network.byId.get(hoveredMachineId));
   }
 
@@ -1600,6 +1664,38 @@ class FactoryEnvironment {
     }
   }
 
+  drawPressureWarnings(context, network) {
+    for (const machine of network.machines) {
+      if (machine.pressureCondition === "safe") {
+        continue;
+      }
+
+      const color = machine.pressureCondition === "high" ? "#d65b43" : "#e2ad51";
+      const offset = machine.kind === "boiler" ? 61 : Math.max(19, machine.hitRadius * 0.68);
+      const x = machine.x + offset;
+      const y = machine.y - offset;
+      const pulse = 0.78 + (Math.sin(this.time * 5 + machine.x) + 1) * 0.11;
+      context.save();
+      context.globalAlpha = pulse;
+      context.beginPath();
+      context.moveTo(x, y - 9);
+      context.lineTo(x + 9, y + 7);
+      context.lineTo(x - 9, y + 7);
+      context.closePath();
+      context.fillStyle = color;
+      context.strokeStyle = "#191b19";
+      context.lineWidth = 2;
+      context.fill();
+      context.stroke();
+      context.fillStyle = "#171916";
+      context.font = "bold 11px monospace";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText("!", x, y + 1);
+      context.restore();
+    }
+  }
+
   drawInteractionHighlight(context, machine) {
     if (!machine) {
       return;
@@ -1862,6 +1958,10 @@ class Game {
     this.machineDock = this.getElement("#machine-dock");
     this.machineControls = this.getElement("#machine-controls");
     this.networkOutput = this.getElement("#network-output");
+    this.pressureSafetyOutput = this.getElement("#pressure-safety");
+    this.pressureReport = this.machineNetwork.getPressureSafetyReport();
+    this.pressureBalanceTimer = 0;
+    this.pressureBalanceComplete = false;
     this.interactionPrompt = this.getElement("#interaction-prompt");
     this.historyPanel = this.getElement("#history-panel");
     this.historyEntries = this.getElement("#history-entries");
@@ -2012,6 +2112,7 @@ class Game {
   }
 
   refreshMachineControls() {
+    this.pressureReport = this.machineNetwork.getPressureSafetyReport();
     for (const machine of this.machineNetwork.machines) {
       const control = this.machineButtons.get(machine.id);
       const rewindCount = this.machineHistory.getObjectActionCount(machine.id);
@@ -2021,11 +2122,18 @@ class Game {
         : machine.kind === "pressure-pipe"
           ? machine.enabled ? "disconnect the pipe" : "connect the pipe"
           : machine.enabled ? "switch off" : "switch on";
+      const pressureWarning = machine.pressureCondition === "low"
+        ? "LOW PRESSURE"
+        : machine.pressureCondition === "high"
+          ? "HIGH PRESSURE"
+          : machine.pressureCondition === "isolated" ? "ISOLATED LINE" : "";
       control.container.dataset.state = machine.stateCode;
+      control.container.dataset.pressureCondition = machine.pressureCondition;
       control.button.setAttribute("aria-pressed", String(machine.enabled));
       control.button.setAttribute(
         "aria-label",
-        `${machine.name}: ${machine.status}, ${machine.metric}. Click to ${action}.`,
+        `${machine.name}: ${machine.status}, ${machine.metric}.` +
+          `${pressureWarning ? ` Pressure warning: ${pressureWarning}.` : ""} Click to ${action}.`,
       );
       const controlsDisabled =
         this.state !== GameState.PLAYING || this.historyOpen || this.objectHistoryOpen;
@@ -2041,12 +2149,66 @@ class Game {
         : `No previous actions are recorded for ${machine.name}.`;
       control.rewindButton.setAttribute("aria-label", rewindLabel);
       control.rewindButton.title = rewindLabel;
-      control.detail.textContent = `${machine.status} · ${machine.metric}`;
+      control.detail.textContent =
+        `${machine.status} · ${machine.metric}${pressureWarning ? ` · ⚠ ${pressureWarning}` : ""}`;
     }
 
     const turbine = this.machineNetwork.byId.get("output-turbine");
     this.networkOutput.textContent =
       `TURBINE OUTPUT ${Math.round(turbine.powerOutput)} KW · FEED ${Math.round(turbine.inputPressure)} PSI`;
+    this.updatePressureSafetyDisplay();
+  }
+
+  updatePressureSafetyDisplay() {
+    const report = this.pressureReport;
+    const isolatedCount = report.isolatedMachines.length;
+    const warnings = report.pressureWarnings;
+    const safeBand = `SAFE ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI · BOILERS UP TO ${MAX_STEAM_PRESSURE} PSI`;
+    let state;
+    let message;
+
+    if (isolatedCount > 0) {
+      state = "isolated";
+      message = `⚠ NETWORK INCOMPLETE · ${isolatedCount} MACHINE${isolatedCount === 1 ? "" : "S"} ISOLATED · ${safeBand}`;
+      if (warnings.length > 0) {
+        message += ` · ${warnings.length} PRESSURE WARNING${warnings.length === 1 ? "" : "S"}`;
+      }
+    } else if (warnings.length > 0) {
+      state = "warning";
+      const warningNames = warnings.slice(0, 2).map(
+        (machine) => `${machine.name} ${machine.pressureCondition.toUpperCase()}`,
+      );
+      const remaining = warnings.length - warningNames.length;
+      message = `⚠ PRESSURE UNSTABLE · ${warningNames.join(", ")}` +
+        (remaining > 0 ? ` +${remaining}` : "") + ` · ${safeBand}`;
+    } else if (this.pressureBalanceComplete) {
+      state = "complete";
+      message = "PRESSURE BALANCED · OBJECTIVE COMPLETE";
+    } else {
+      state = "stable";
+      message = `PRESSURE SAFE · ${safeBand} · HOLD ${PRESSURE_BALANCE_HOLD_SECONDS}s · ` +
+        `${Math.floor(this.pressureBalanceTimer)}/${PRESSURE_BALANCE_HOLD_SECONDS}s`;
+    }
+
+    this.pressureSafetyOutput.dataset.state = state;
+    this.pressureSafetyOutput.title =
+      `Keep every connected machine within ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI ` +
+      `for ${PRESSURE_BALANCE_HOLD_SECONDS} seconds. Boilers may reach ${MAX_STEAM_PRESSURE} PSI.`;
+    this.pressureSafetyOutput.textContent = message;
+  }
+
+  updatePressurePuzzle(deltaSeconds) {
+    this.pressureReport = this.machineNetwork.getPressureSafetyReport();
+    if (!this.pressureReport.isSafe) {
+      this.pressureBalanceTimer = 0;
+      return;
+    }
+
+    if (!this.pressureBalanceComplete) {
+      this.pressureBalanceTimer += deltaSeconds;
+      this.pressureBalanceComplete =
+        this.pressureBalanceTimer >= PRESSURE_BALANCE_HOLD_SECONDS;
+    }
   }
 
   operateMachine(machineId, direction = 1) {
@@ -2520,6 +2682,7 @@ class Game {
       this.gameTime += deltaSeconds;
       this.historyTimer += deltaSeconds;
       this.machineNetwork.update(deltaSeconds);
+      this.updatePressurePuzzle(deltaSeconds);
       if (this.objectHistoryOpen) {
         this.advanceObjectHistoryPlayback(deltaSeconds);
       } else {
@@ -2663,6 +2826,9 @@ class Game {
     this.machineHistory.reset();
     this.historyTimer = 0;
     this.gameTime = 0;
+    this.pressureBalanceTimer = 0;
+    this.pressureBalanceComplete = false;
+    this.pressureReport = this.machineNetwork.getPressureSafetyReport();
     this.historyOpen = false;
     this.objectHistoryOpen = false;
     this.objectHistoryMachineId = null;
