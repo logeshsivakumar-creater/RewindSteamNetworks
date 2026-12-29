@@ -1792,6 +1792,21 @@ kbd {
   margin: 17px auto 0;
 }
 
+.defeat-screen {
+  border-color: #a64f3d;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 55%), inset 0 0 30px rgb(173 73 52 / 12%);
+  animation: warning-screen-enter 320ms ease both;
+}
+
+.defeat-screen h2 {
+  color: #e48a67;
+}
+
+.defeat-screen .return-button {
+  display: block;
+  margin: 17px auto 0;
+}
+
 .return-button {
   margin-top: 17px;
   padding: 4px;
@@ -1900,6 +1915,17 @@ kbd {
   from {
     opacity: 0;
     transform: translate(-50%, calc(-50% + 14px)) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes warning-screen-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%) scale(0.94);
   }
   to {
     opacity: 1;

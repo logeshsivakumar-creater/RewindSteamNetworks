@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8">
@@ -240,6 +240,9 @@
           <button class="start-button" id="resume-game" type="button">
             <span class="start-button-icon" aria-hidden="true">▶</span><span>RESUME OPERATION</span><span class="button-arrow" aria-hidden="true">↗</span>
           </button>
+          <button class="start-button" id="restart-game" type="button">
+            <span class="start-button-icon" aria-hidden="true">↻</span><span>RESTART LEVEL</span><span class="button-arrow" aria-hidden="true">↗</span>
+          </button>
           <button class="return-button" id="return-to-menu" type="button">↶ &nbsp; RETURN TO CONSOLE</button>
         </section>
 
@@ -252,6 +255,15 @@
             <span class="start-button-icon" aria-hidden="true">↻</span><span>REPLAY LEVEL</span>
           </button>
           <button class="return-button" id="victory-return" type="button">↶ &nbsp; RETURN TO CONSOLE</button>
+        </section>
+        <section class="pause-screen defeat-screen" id="defeat-screen" role="dialog" aria-modal="true" aria-labelledby="defeat-title" hidden>
+          <p class="console-kicker">NETWORK FAILURE</p>
+          <h2 id="defeat-title">PRESSURE CRITICAL</h2>
+          <p id="defeat-detail">The factory network remained unstable until shutdown.</p>
+          <button class="start-button" id="defeat-restart" type="button">
+            <span class="start-button-icon" aria-hidden="true">↻</span><span>RESTART LEVEL</span>
+          </button>
+          <button class="return-button" id="defeat-return" type="button">↶ &nbsp; RETURN TO CONSOLE</button>
         </section>
       </section>
 

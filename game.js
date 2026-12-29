@@ -6,6 +6,7 @@ const MIN_VISIBLE_FLOW_RATE = 0.05;
 const MIN_SAFE_PRESSURE = 30;
 const MAX_SAFE_PRESSURE = 95;
 const PRESSURE_BALANCE_HOLD_SECONDS = 6;
+const NETWORK_FAILURE_HOLD_SECONDS = 20;
 const REWIND_ENERGY_CAPACITY = 100;
 const MAX_REWIND_DURATION_SECONDS = 15;
 const REWIND_ENERGY_PER_SECOND = 2;
@@ -32,6 +33,7 @@ const GameState = Object.freeze({
   PLAYING: "playing",
   PAUSED: "paused",
   VICTORY: "victory",
+  DEFEAT: "defeat",
 });
 
 const LEVELS = Object.freeze({
@@ -2722,6 +2724,8 @@ class Game {
     this.pauseScreen = this.getElement("#pause-screen");
     this.victoryScreen = this.getElement("#victory-screen");
     this.victoryOutput = this.getElement("#victory-output");
+    this.defeatScreen = this.getElement("#defeat-screen");
+    this.defeatDetail = this.getElement("#defeat-detail");
     this.levelHud = this.getElement("#hud-level");
     this.screenFeedback = this.getElement("#screen-feedback");
     this.screenFeedbackLabel = this.getElement("#screen-feedback-label");
@@ -2777,6 +2781,7 @@ class Game {
     this.pressureReport = this.machineNetwork.getPressureSafetyReport();
     this.pressureBalanceTimer = 0;
     this.pressureBalanceComplete = false;
+    this.networkFailureTimer = 0;
     this.interactionPrompt = this.getElement("#interaction-prompt");
     this.historyPanel = this.getElement("#history-panel");
     this.historyEntries = this.getElement("#history-entries");
@@ -2822,9 +2827,12 @@ class Game {
     this.getElement("#start-game").addEventListener("click", () => this.startGame());
     this.getElement("#pause-game").addEventListener("click", () => this.pauseGame());
     this.getElement("#resume-game").addEventListener("click", () => this.resumeGame());
+    this.getElement("#restart-game").addEventListener("click", () => this.startGame());
     this.getElement("#return-to-menu").addEventListener("click", () => this.returnToMenu());
     this.getElement("#victory-replay").addEventListener("click", () => this.startGame());
     this.getElement("#victory-return").addEventListener("click", () => this.returnToMenu());
+    this.getElement("#defeat-restart").addEventListener("click", () => this.startGame());
+    this.getElement("#defeat-return").addEventListener("click", () => this.returnToMenu());
     this.getElement("#open-history").addEventListener("click", () => this.openHistory());
     this.getElement("#close-history").addEventListener("click", () => this.closeHistory());
     this.getElement("#resume-live").addEventListener("click", () => this.closeHistory());
@@ -3199,14 +3207,46 @@ class Game {
     this.pressureReport = this.machineNetwork.getPressureSafetyReport();
     if (!this.pressureReport.isSafe) {
       this.pressureBalanceTimer = 0;
-      return;
-    }
-
-    if (!this.pressureBalanceComplete) {
+    } else if (!this.pressureBalanceComplete) {
       this.pressureBalanceTimer += deltaSeconds;
       this.pressureBalanceComplete =
         this.pressureBalanceTimer >= PRESSURE_BALANCE_HOLD_SECONDS;
     }
+
+    const critical =
+      this.pressureReport.pressureWarnings.length >=
+        Math.ceil(this.machineNetwork.machines.length * 0.6) ||
+      this.pressureReport.isolatedMachines.length >=
+        Math.ceil(this.machineNetwork.machines.length * 0.8);
+    if (critical) {
+      this.networkFailureTimer += deltaSeconds;
+    } else {
+      this.networkFailureTimer = Math.max(0, this.networkFailureTimer - deltaSeconds * 1.5);
+    }
+  }
+
+  checkForDefeat() {
+    if (this.state !== GameState.PLAYING ||
+      this.networkFailureTimer < NETWORK_FAILURE_HOLD_SECONDS) {
+      return;
+    }
+    this.state = GameState.DEFEAT;
+    this.historyOpen = false;
+    this.objectHistoryOpen = false;
+    this.historyPanel.hidden = true;
+    this.objectHistoryPanel.hidden = true;
+    this.interactionPrompt.hidden = true;
+    this.canvas.style.cursor = "";
+    this.defeatDetail.textContent =
+      `${this.pressureReport.isolatedMachines.length} machines isolated · ` +
+      `${this.pressureReport.pressureWarnings.length} pressure warnings · ` +
+      "the network exceeded the failure hold.";
+    this.defeatScreen.hidden = false;
+    this.refreshMachineControls();
+    this.sound.play("warning");
+    this.triggerScreenFeedback("NETWORK FAILURE", "warning");
+    this.triggerCanvasFeedback("warning");
+    this.getElement("#defeat-restart").focus();
   }
 
   checkForVictory() {
@@ -3231,6 +3271,7 @@ class Game {
     this.interactionPrompt.hidden = true;
     this.canvas.style.cursor = "";
     this.pauseScreen.hidden = true;
+    this.defeatScreen.hidden = true;
     this.victoryOutput.textContent =
       `TURBINE ${Math.round(turbine.powerOutput)} KW · ` +
       `${report.connectedCount}/${report.totalMachines} MACHINES SAFE`;
@@ -3938,6 +3979,7 @@ class Game {
         this.refreshObjectHistoryLiveState();
       }
       this.checkForVictory();
+      this.checkForDefeat();
     }
     this.render();
     this.input.endFrame();
@@ -4264,6 +4306,7 @@ class Game {
     this.gameTime = 0;
     this.pressureBalanceTimer = 0;
     this.pressureBalanceComplete = false;
+    this.networkFailureTimer = 0;
     this.pressureReport = this.machineNetwork.getPressureSafetyReport();
     this.historyOpen = false;
     this.objectHistoryOpen = false;
@@ -4284,6 +4327,7 @@ class Game {
     this.menu.hidden = true;
     this.pauseScreen.hidden = true;
     this.victoryScreen.hidden = true;
+    this.defeatScreen.hidden = true;
     this.hud.hidden = false;
     this.machineDock.hidden = false;
     this.interactionPrompt.hidden = true;
@@ -4325,6 +4369,7 @@ class Game {
     this.foundryTutorial.enabled = false;
     this.renderFoundryTutorial();
     this.victoryScreen.hidden = true;
+    this.defeatScreen.hidden = true;
     this.historyOpen = false;
     this.objectHistoryOpen = false;
     this.objectHistoryMachineId = null;
