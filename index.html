@@ -24,7 +24,7 @@
           id="game-canvas"
           width="960"
           height="600"
-          aria-label="Game field. Move with arrow keys or WASD, jump with Space, use E near machines, turn nearby valves with Q and E, press H to inspect machine history, click to operate machines, and use right-click or the mouse wheel to reverse valve rotation."
+          aria-label="Game field. Move with arrow keys or WASD, jump with Space, use E near machines, turn nearby valves with Q and E, press R to rewind the nearest machine's last action, press H to inspect machine history, click to operate machines, and use right-click or the mouse wheel to reverse valve rotation."
           tabindex="0"
         >
           Your browser does not support the HTML5 canvas.
@@ -43,7 +43,7 @@
 
             <div class="field-notes">
               <span class="note-icon" aria-hidden="true">01</span>
-              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br><kbd>E</kbd> interacts · <kbd>Q</kbd>/<kbd>E</kbd> turn nearby valves.<br><kbd>H</kbd> machine history · Click to operate; right-click or wheel reverses valve rotation.</p>
+              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br><kbd>E</kbd> interacts · <kbd>Q</kbd>/<kbd>E</kbd> turn nearby valves.<br><kbd>R</kbd> rewinds the nearby machine's last action · <kbd>H</kbd> history.<br>Click to operate; right-click or wheel reverses valve rotation.</p>
             </div>
           </section>
 
@@ -105,7 +105,7 @@
 
         <aside class="machine-dock" id="machine-dock" aria-label="Machine network controls" hidden>
           <div class="machine-dock-heading">
-            <p><span class="network-live-dot"></span> LIVE PRESSURE NETWORK <span class="dock-hint">SELECT A UNIT · CLICK TO OPERATE</span></p>
+            <p><span class="network-live-dot"></span> LIVE PRESSURE NETWORK <span class="dock-hint">OPERATE A UNIT · ↶ REWIND ITS LAST ACTION</span></p>
             <output id="network-output" aria-live="polite">TURBINE OUTPUT 0 KW · FEED 0 PSI</output>
           </div>
           <div class="machine-controls" id="machine-controls"></div>

@@ -714,6 +714,17 @@ class MachineNetwork {
       .sort((left, right) => left.distance - right.distance)[0]?.machine ?? null;
   }
 
+  restoreMachineSnapshot(state) {
+    const machine = this.byId.get(state.id);
+    if (!machine || !Number.isFinite(state.position?.x) ||
+      !Number.isFinite(state.position?.y) || !Number.isFinite(state.rotation) ||
+      typeof state.activation !== "boolean" ||
+      !Number.isFinite(state.inputPressure) || !Number.isFinite(state.outputPressure)) {
+      throw new Error(`Invalid machine snapshot entry "${state.id}".`);
+    }
+    this.applyMachineSnapshot(machine, state);
+  }
+
   restoreSnapshot(states) {
     if (states.length !== this.machines.length) {
       throw new Error("Cannot restore an incomplete machine snapshot.");
@@ -737,35 +748,40 @@ class MachineNetwork {
 
     for (const state of states) {
       const machine = this.byId.get(state.id);
-      machine.x = state.position.x;
-      machine.y = state.position.y;
-      machine.enabled = state.activation;
-      machine.inputPressure = state.inputPressure;
-      machine.outputPressure = state.outputPressure;
-      if ("angle" in machine) {
-        machine.angle = state.rotation;
-      }
-      if (machine.kind === "valve") {
-        machine.position = state.valvePosition;
-      }
-      if ("pressure" in machine) {
-        machine.pressure = state.pressure;
-        machine.thermalLoad = state.thermalLoad;
-      }
-      if ("rpm" in machine) {
-        machine.rpm = state.rpm;
-      }
-      if ("powerOutput" in machine) {
-        machine.powerOutput = state.powerOutput;
-      }
+      this.applyMachineSnapshot(machine, state);
     }
     this.update(0);
+  }
+
+  applyMachineSnapshot(machine, state) {
+    machine.x = state.position.x;
+    machine.y = state.position.y;
+    machine.enabled = state.activation;
+    machine.inputPressure = state.inputPressure;
+    machine.outputPressure = state.outputPressure;
+    if ("angle" in machine) {
+      machine.angle = state.rotation;
+    }
+    if (machine.kind === "valve") {
+      machine.position = state.valvePosition;
+    }
+    if ("pressure" in machine) {
+      machine.pressure = state.pressure;
+      machine.thermalLoad = state.thermalLoad;
+    }
+    if ("rpm" in machine) {
+      machine.rpm = state.rpm;
+    }
+    if ("powerOutput" in machine) {
+      machine.powerOutput = state.powerOutput;
+    }
   }
 }
 
 class MachineHistory {
   constructor(capacity = 240) {
     this.capacity = capacity;
+    this.objectActionCapacity = 40;
     this.reset();
   }
 
@@ -773,30 +789,68 @@ class MachineHistory {
     this.entries = [];
     this.nextId = 1;
     this.selectedId = null;
+    this.objectActions = new Map();
+  }
+
+  clearObjectActions() {
+    this.objectActions.clear();
+  }
+
+  snapshotMachine(machine) {
+    return {
+      id: machine.id,
+      name: machine.name,
+      kind: machine.kind,
+      position: { x: machine.x, y: machine.y },
+      rotation: typeof machine.angle === "number" ? machine.angle : 0,
+      activation: machine.enabled,
+      state: machine.status,
+      pressure: typeof machine.pressure === "number"
+        ? machine.pressure
+        : machine.outputPressure,
+      inputPressure: machine.inputPressure,
+      outputPressure: machine.outputPressure,
+      valvePosition: machine.kind === "valve" ? machine.position : null,
+      thermalLoad: typeof machine.thermalLoad === "number" ? machine.thermalLoad : null,
+      rpm: typeof machine.rpm === "number" ? machine.rpm : null,
+      powerOutput: typeof machine.powerOutput === "number" ? machine.powerOutput : null,
+    };
   }
 
   snapshot(network, elapsedSeconds) {
     return {
       elapsedSeconds,
-      machines: network.machines.map((machine) => ({
-        id: machine.id,
-        name: machine.name,
-        kind: machine.kind,
-        position: { x: machine.x, y: machine.y },
-        rotation: typeof machine.angle === "number" ? machine.angle : 0,
-        activation: machine.enabled,
-        state: machine.status,
-        pressure: typeof machine.pressure === "number"
-          ? machine.pressure
-          : machine.outputPressure,
-        inputPressure: machine.inputPressure,
-        outputPressure: machine.outputPressure,
-        valvePosition: machine.kind === "valve" ? machine.position : null,
-        thermalLoad: typeof machine.thermalLoad === "number" ? machine.thermalLoad : null,
-        rpm: typeof machine.rpm === "number" ? machine.rpm : null,
-        powerOutput: typeof machine.powerOutput === "number" ? machine.powerOutput : null,
-      })),
+      machines: network.machines.map((machine) => this.snapshotMachine(machine)),
     };
+  }
+
+  recordObjectAction(previousState, label) {
+    const history = this.objectActions.get(previousState.id) ?? [];
+    history.push({ state: previousState, label });
+    if (history.length > this.objectActionCapacity) {
+      history.shift();
+    }
+    this.objectActions.set(previousState.id, history);
+  }
+
+  rewindObjectAction(network, machineId) {
+    const history = this.objectActions.get(machineId);
+    if (!history || history.length === 0) {
+      return null;
+    }
+    const previousAction = history[history.length - 1];
+    network.restoreMachineSnapshot(previousAction.state);
+    history.pop();
+    return { label: previousAction.label, remaining: history.length };
+  }
+
+  getObjectActionCount(machineId) {
+    return this.objectActions.get(machineId)?.length ?? 0;
+  }
+
+  getLastObjectAction(machineId) {
+    const history = this.objectActions.get(machineId);
+    return history?.[history.length - 1] ?? null;
   }
 
   record(network, elapsedSeconds, label) {
@@ -1685,8 +1739,10 @@ class Game {
 
   createMachineControls() {
     for (const machine of this.machineNetwork.machines) {
+      const container = document.createElement("div");
+      container.className = "machine-control";
       const button = document.createElement("button");
-      button.className = "machine-control";
+      button.className = "machine-control-operate";
       button.type = "button";
       button.dataset.machine = machine.id;
 
@@ -1697,26 +1753,54 @@ class Game {
       detail.className = "machine-control-status";
       button.append(name, detail);
       button.addEventListener("click", () => this.operateMachine(machine.id));
-      this.machineControls.append(button);
-      this.machineButtons.set(machine.id, { button, detail });
+
+      const rewindButton = document.createElement("button");
+      rewindButton.className = "machine-rewind";
+      rewindButton.type = "button";
+      rewindButton.setAttribute("aria-label", `Rewind the most recent action on ${machine.name}.`);
+      rewindButton.title = `Rewind the most recent action on ${machine.name}`;
+      rewindButton.addEventListener("click", () => this.rewindMachine(machine.id));
+      const rewindIcon = document.createElement("span");
+      rewindIcon.setAttribute("aria-hidden", "true");
+      rewindIcon.textContent = "↶";
+      const rewindCount = document.createElement("span");
+      rewindCount.className = "machine-rewind-count";
+      rewindCount.setAttribute("aria-hidden", "true");
+      rewindButton.append(rewindIcon, rewindCount);
+
+      container.append(button, rewindButton);
+      this.machineControls.append(container);
+      this.machineButtons.set(machine.id, { container, button, detail, rewindButton, rewindCount });
     }
   }
 
   refreshMachineControls() {
     for (const machine of this.machineNetwork.machines) {
       const control = this.machineButtons.get(machine.id);
+      const rewindCount = this.machineHistory.getObjectActionCount(machine.id);
+      const lastAction = this.machineHistory.getLastObjectAction(machine.id);
       const action = machine.kind === "valve"
         ? "rotate clockwise 45 degrees"
         : machine.kind === "pressure-pipe"
           ? machine.enabled ? "disconnect the pipe" : "connect the pipe"
           : machine.enabled ? "switch off" : "switch on";
-      control.button.dataset.state = machine.stateCode;
+      control.container.dataset.state = machine.stateCode;
       control.button.setAttribute("aria-pressed", String(machine.enabled));
       control.button.setAttribute(
         "aria-label",
         `${machine.name}: ${machine.status}, ${machine.metric}. Click to ${action}.`,
       );
       control.button.disabled = this.state !== GameState.PLAYING || this.historyOpen;
+      control.rewindButton.disabled =
+        this.state !== GameState.PLAYING || this.historyOpen || rewindCount === 0;
+      control.rewindCount.textContent = String(rewindCount);
+      const rewindLabel = rewindCount > 0
+        ? `Rewind the most recent action on ${machine.name}. ` +
+          `${rewindCount} ${rewindCount === 1 ? "action" : "actions"} available. ` +
+          `Most recent: ${lastAction.label}.`
+        : `No previous actions are recorded for ${machine.name}.`;
+      control.rewindButton.setAttribute("aria-label", rewindLabel);
+      control.rewindButton.title = rewindLabel;
       control.detail.textContent = `${machine.status} · ${machine.metric}`;
     }
 
@@ -1735,6 +1819,7 @@ class Game {
     }
 
     const before = this.machineHistory.snapshot(this.machineNetwork, this.gameTime);
+    const previousMachineState = this.machineHistory.snapshotMachine(machine);
     if (machine.kind === "valve") {
       machine.rotate(direction);
     } else {
@@ -1743,8 +1828,25 @@ class Game {
     this.machineNetwork.update(0);
     const after = this.machineHistory.snapshot(this.machineNetwork, this.gameTime);
     if (MachineHistory.machineChanged(before, after, machineId)) {
+      this.machineHistory.recordObjectAction(
+        previousMachineState,
+        `Restore ${machine.name} · ${previousMachineState.state}`,
+      );
       this.machineHistory.recordSnapshot(before, `BEFORE · ${machine.name}`);
       this.machineHistory.recordSnapshot(after, `AFTER · ${machine.name}`);
+    }
+    this.sound.play("select");
+    this.refreshMachineControls();
+    this.updateInteractionPrompt();
+  }
+
+  rewindMachine(machineId) {
+    if (this.state !== GameState.PLAYING || this.historyOpen) {
+      return;
+    }
+    const result = this.machineHistory.rewindObjectAction(this.machineNetwork, machineId);
+    if (!result) {
+      return;
     }
     this.sound.play("select");
     this.refreshMachineControls();
@@ -1870,6 +1972,7 @@ class Game {
     const entry = this.machineHistory.select(this.machineHistory.selectedId);
     this.machineNetwork.restoreSnapshot(entry.machines);
     this.machineHistory.branchFrom(entry.id);
+    this.machineHistory.clearObjectActions();
     this.gameTime = entry.elapsedSeconds;
     this.historyTimer = 0;
     this.refreshMachineControls();
@@ -1986,6 +2089,10 @@ class Game {
       !this.input.isControlFocused()) {
       this.openHistory();
     } else if (this.state === GameState.PLAYING &&
+      this.input.wasPressed("KeyR") &&
+      !this.input.isControlFocused()) {
+      this.rewindNearbyMachine();
+    } else if (this.state === GameState.PLAYING &&
       this.input.wasPressed("KeyQ") &&
       !this.input.isControlFocused()) {
       this.rotateNearbyValve(-1);
@@ -2020,6 +2127,17 @@ class Game {
     }
   }
 
+  rewindNearbyMachine() {
+    const player = this.objects.objects.find((object) => object instanceof Player);
+    if (!player) {
+      return;
+    }
+    const machine = this.machineNetwork.getNearbyMachine(player.x, player.y);
+    if (machine) {
+      this.rewindMachine(machine.id);
+    }
+  }
+
   updateInteractionPrompt() {
     const player = this.objects.objects.find((object) => object instanceof Player);
     const machine = player
@@ -2035,7 +2153,10 @@ class Game {
       : machine.kind === "pressure-pipe"
         ? `E  ·  ${machine.enabled ? "DISCONNECT" : "CONNECT"} ${machine.name}`
         : `E  ·  ${machine.enabled ? "SWITCH OFF" : "SWITCH ON"} ${machine.name}`;
-    const prompt = action;
+    const rewind = this.machineHistory.getObjectActionCount(machine.id) > 0
+      ? " · R REWINDS THIS MACHINE'S LAST ACTION"
+      : "";
+    const prompt = `${action}${rewind}`;
     if (this.interactionPrompt.textContent !== prompt) {
       this.interactionPrompt.textContent = prompt;
     }
