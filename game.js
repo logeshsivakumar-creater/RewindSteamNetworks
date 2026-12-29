@@ -47,7 +47,7 @@ const LEVELS = Object.freeze({
   },
   switchyard: {
     name: "THE PRESSURE MAZE",
-    description: "Three boilers feed a shared pipeline maze. Route the competing pressure streams around moving blockers and rotating gates.",
+    description: "Three boilers feed a volatile shared pipeline maze. A crossfeed surge is live: rewind only the faulty valve or pipe while the other machines keep changing.",
     playerSpeed: 310,
   },
 });
@@ -964,6 +964,15 @@ class MachineNetwork {
     for (const machineId of ["gear-train", "steam-generator", "output-turbine"]) {
       this.byId.get(machineId).enabled = false;
     }
+    this.byId.get("boiler-central").enabled = true;
+    this.byId.get("boiler-central").thermalLoad = 1;
+    this.byId.get("boiler-central").pressure = 96;
+    this.byId.get("valve-reserve").position = 2;
+    this.byId.get("valve-reserve").enabled = true;
+    this.byId.get("valve-reserve").angle = Math.PI / 2;
+    this.byId.get("valve-east").position = 1;
+    this.byId.get("valve-east").enabled = true;
+    this.byId.get("valve-east").angle = Math.PI / 4;
     this.update(0);
   }
 
@@ -2577,6 +2586,12 @@ class Game {
   }
 
   createMachineControls() {
+    this.rebuildMachineControls();
+  }
+
+  rebuildMachineControls() {
+    this.machineControls.replaceChildren();
+    this.machineButtons.clear();
     for (const machine of this.machineNetwork.machines) {
       const container = document.createElement("div");
       container.className = "machine-control";
@@ -2744,12 +2759,15 @@ class Game {
     const activeHazards = report.activeHazards;
     const hazardNames = activeHazards.map((hazard) => hazard.name).join(", ");
     const safeBand = `SAFE ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI · BOILERS UP TO ${MAX_STEAM_PRESSURE} PSI`;
+    const mazePrefix = this.selectedLevelId === "switchyard"
+      ? "SELECTIVE REWIND REQUIRED · "
+      : "";
     let state;
     let message;
 
     if (isolatedCount > 0) {
       state = "isolated";
-      message = `⚠ NETWORK INCOMPLETE · ${isolatedCount} MACHINE${isolatedCount === 1 ? "" : "S"} ISOLATED · ${safeBand}`;
+      message = `${mazePrefix}⚠ NETWORK INCOMPLETE · ${isolatedCount} MACHINE${isolatedCount === 1 ? "" : "S"} ISOLATED · ${safeBand}`;
       if (warnings.length > 0) {
         message += ` · ${warnings.length} PRESSURE WARNING${warnings.length === 1 ? "" : "S"}`;
       }
@@ -3730,6 +3748,19 @@ class Game {
       this.machineNetwork.configureFoundryTutorial();
     }
     this.machineHistory.reset();
+    if (this.selectedLevelId === "switchyard") {
+      const reserveValve = this.machineNetwork.byId.get("valve-reserve");
+      const previousValveState = this.machineHistory.snapshotMachine(reserveValve);
+      previousValveState.valvePosition = 1;
+      previousValveState.activation = true;
+      previousValveState.rotation = Math.PI / 4;
+      this.machineHistory.recordObjectAction(
+        previousValveState,
+        "SURGE OPENED · 45° → 90°",
+        0,
+      );
+    }
+    this.rebuildMachineControls();
     this.rewindEnergy = REWIND_ENERGY_CAPACITY;
     this.setResourceFeedback("");
     this.historyTimer = 0;
