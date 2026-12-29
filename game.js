@@ -324,6 +324,9 @@ class Player extends GameObject {
     }
 
     for (const shape of this.collisionShapes) {
+      if (shape.active === false) {
+        continue;
+      }
       if (shape.jumpable && this.jumpHeight >= shape.jumpClearance) {
         continue;
       }
@@ -409,6 +412,7 @@ class NetworkMachine {
     this.incomingFlow = 0;
     this.outgoingFlow = 0;
     this.pressureCondition = "isolated";
+    this.hazardWarnings = [];
   }
 
   toggle() {
@@ -665,9 +669,64 @@ class MachineNetwork {
       { from: "pipe-turbine", to: "output-turbine", efficiency: 1 },
     ];
     for (const connection of this.connections) {
+      connection.id = `${connection.from}->${connection.to}`;
       connection.conductance = 0.75;
       connection.flowRate = 0;
     }
+    this.hazards = [
+      {
+        id: "moving-blocker",
+        name: "MOVING RAM",
+        type: "moving-blocker",
+        connectionId: "pipe-drive->gear-train",
+        period: 30,
+        start: 14,
+        duration: 2.5,
+        position: 0,
+        active: false,
+      },
+      {
+        id: "rotating-barrier",
+        name: "ROTATING BARRIER",
+        type: "rotating-barrier",
+        connectionId: "pipe-generator->steam-generator",
+        angle: 0,
+        conductanceFactor: 1,
+        active: false,
+      },
+      {
+        id: "pressure-leak",
+        name: "PRESSURE LEAK",
+        type: "pressure-leak",
+        machineId: "pipe-output",
+        period: 34,
+        start: 19,
+        duration: 3,
+        leakRate: 4.5,
+        active: false,
+      },
+      {
+        id: "pipe-obstruction",
+        name: "PIPE OBSTRUCTION",
+        type: "pipe-obstruction",
+        connectionId: "pipe-intake->valve-west",
+        period: 38,
+        start: 24,
+        duration: 2.5,
+        active: false,
+      },
+    ];
+    this.hazardBlockerCollider = {
+      type: "rect",
+      x: 390,
+      y: 370,
+      width: 18,
+      height: 20,
+      jumpable: true,
+      jumpClearance: 20,
+      active: false,
+    };
+    this.hazardTime = 0;
     this.reset();
   }
 
@@ -735,10 +794,16 @@ class MachineNetwork {
       }),
     ];
     this.byId = new Map(this.machines.map((machine) => [machine.id, machine]));
-    this.colliders = this.machines.flatMap((machine) => machine.colliders);
+    this.colliders = [
+      ...this.machines.flatMap((machine) => machine.colliders),
+      this.hazardBlockerCollider,
+    ];
+    this.hazardTime = 0;
+    this.updateHazards(0);
   }
 
   update(deltaSeconds) {
+    this.updateHazards(deltaSeconds);
     const pressureChanges = new Map(this.machines.map((machine) => [machine.id, 0]));
     const incomingPressure = new Map(
       this.machines.map((machine) => [machine.id, { weighted: 0, flow: 0 }]),
@@ -755,7 +820,7 @@ class MachineNetwork {
       if (!this.isConnectionValid(connection, source, target)) {
         continue;
       }
-      if (!this.isConnectionOpen(source, target)) {
+      if (!this.isConnectionOpen(source, target) || this.isHazardConnectionBlocked(connection)) {
         continue;
       }
 
@@ -769,7 +834,9 @@ class MachineNetwork {
       if (pressureDifference <= 0) {
         continue;
       }
-      const flowRate = pressureDifference * connection.conductance * valveConductance;
+      const hazardConductance = this.getHazardConductance(connection);
+      const flowRate =
+        pressureDifference * connection.conductance * valveConductance * hazardConductance;
       connection.flowRate = flowRate;
       if (flowRate <= 0) {
         continue;
@@ -798,14 +865,82 @@ class MachineNetwork {
 
     for (const machine of this.machines) {
       const pressureChange = pressureChanges.get(machine.id);
+      const hazardLeakRate = this.hazards.reduce(
+        (rate, hazard) => rate +
+          (hazard.active && hazard.type === "pressure-leak" &&
+            hazard.machineId === machine.id ? hazard.leakRate : 0),
+        0,
+      );
       machine.pressure = Math.max(
         0,
-        Math.min(MAX_STEAM_PRESSURE, machine.pressure + pressureChange),
+        Math.min(
+          MAX_STEAM_PRESSURE,
+          machine.pressure + pressureChange - hazardLeakRate * deltaSeconds,
+        ),
       );
       const incoming = incomingPressure.get(machine.id);
       const input = incoming.flow > 0 ? incoming.weighted / incoming.flow : 0;
       machine.update(deltaSeconds, input);
     }
+  }
+
+  updateHazards(deltaSeconds) {
+    this.hazardTime += deltaSeconds;
+    for (const machine of this.machines) {
+      machine.hazardWarnings = [];
+    }
+
+    for (const hazard of this.hazards) {
+      if (hazard.type === "moving-blocker") {
+        const phase = this.hazardTime % hazard.period;
+        hazard.active = phase >= hazard.start && phase < hazard.start + hazard.duration;
+        hazard.position = (Math.sin(this.hazardTime * 0.8) + 1) / 2;
+        const distance = hazard.position * 110;
+        const x = distance < 54 ? 386 + distance : 440 + distance - 54;
+        const y = distance < 54 ? 391 : 391 - Math.min(1, (distance - 54) / 56) * 21;
+        this.hazardBlockerCollider.x = x - this.hazardBlockerCollider.width / 2;
+        this.hazardBlockerCollider.y = y - this.hazardBlockerCollider.height / 2;
+        this.hazardBlockerCollider.active = hazard.active;
+      } else if (hazard.type === "rotating-barrier") {
+        hazard.angle = (this.hazardTime * 2.4) % (Math.PI * 2);
+        hazard.conductanceFactor = 0.15 + 0.85 * Math.abs(Math.cos(hazard.angle));
+        hazard.active = hazard.conductanceFactor < 0.45;
+      } else {
+        const phase = this.hazardTime % hazard.period;
+        hazard.active = phase >= hazard.start && phase < hazard.start + hazard.duration;
+      }
+
+      if (!hazard.active) {
+        continue;
+      }
+      if (hazard.machineId) {
+        this.byId.get(hazard.machineId)?.hazardWarnings.push(hazard.name);
+      } else {
+        const connection = this.connections.find(
+          (candidate) => candidate.id === hazard.connectionId,
+        );
+        if (connection) {
+          this.byId.get(connection.from)?.hazardWarnings.push(hazard.name);
+          this.byId.get(connection.to)?.hazardWarnings.push(hazard.name);
+        }
+      }
+    }
+  }
+
+  isHazardConnectionBlocked(connection) {
+    return this.hazards.some((hazard) =>
+      hazard.active &&
+      hazard.connectionId === connection.id &&
+      (hazard.type === "moving-blocker" || hazard.type === "pipe-obstruction"));
+  }
+
+  getHazardConductance(connection) {
+    return this.hazards.reduce((factor, hazard) =>
+      hazard.active &&
+      hazard.type === "rotating-barrier" &&
+      hazard.connectionId === connection.id
+        ? factor * hazard.conductanceFactor
+        : factor, 1);
   }
 
   isConnectionValid(connection, source, target) {
@@ -864,6 +999,7 @@ class MachineNetwork {
         const target = this.byId.get(connection.to);
         if (!this.isConnectionValid(connection, source, target) ||
           !this.isConnectionOpen(source, target) ||
+          this.isHazardConnectionBlocked(connection) ||
           connected.has(target.id)) {
           continue;
         }
@@ -901,6 +1037,7 @@ class MachineNetwork {
       totalMachines: this.machines.length,
       isolatedMachines,
       pressureWarnings,
+      activeHazards: this.hazards.filter((hazard) => hazard.active),
       isSafe: connected.size === this.machines.length && pressureWarnings.length === 0,
     };
   }
@@ -1238,6 +1375,7 @@ class FactoryEnvironment {
     this.drawWalkways(context);
     this.drawForegroundPipes(context);
     this.drawNetworkIndicators(context, network);
+    this.drawHazards(context, network);
     this.drawPressureWarnings(context, network);
     this.drawInteractionHighlight(context, network.byId.get(hoveredMachineId));
   }
@@ -1699,6 +1837,77 @@ class FactoryEnvironment {
     for (const indicator of indicators) {
       const machine = network.byId.get(indicator.id);
       this.drawStatusLamp(context, indicator.x, indicator.y, machine.isOperating);
+    }
+  }
+
+  drawHazards(context, network) {
+    const blocker = network.hazards.find((hazard) => hazard.type === "moving-blocker");
+    const blockerX = network.hazardBlockerCollider.x + network.hazardBlockerCollider.width / 2;
+    const blockerY = network.hazardBlockerCollider.y + network.hazardBlockerCollider.height / 2;
+    context.save();
+    context.translate(blockerX, blockerY);
+    const blockerMetal = context.createLinearGradient(-9, 0, 9, 0);
+    blockerMetal.addColorStop(0, "#222825");
+    blockerMetal.addColorStop(0.5, "#a18a62");
+    blockerMetal.addColorStop(1, "#272d2a");
+    context.fillStyle = blockerMetal;
+    context.strokeStyle = blocker.active ? "#dc6045" : "#84724f";
+    context.lineWidth = 2;
+    context.fillRect(-9, -10, 18, 20);
+    context.strokeRect(-9, -10, 18, 20);
+    context.fillStyle = blocker.active ? "#f56b4c" : "#d4ad65";
+    context.fillRect(-2, -12, 4, 24);
+    context.restore();
+
+    const barrier = network.hazards.find((hazard) => hazard.type === "rotating-barrier");
+    context.save();
+    context.translate(549, 350);
+    context.rotate(barrier.angle);
+    context.fillStyle = "#252b27";
+    context.strokeStyle = barrier.active ? "#df5f43" : "#ad8d58";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.roundRect(-17, -3, 34, 6, 2);
+    context.fill();
+    context.stroke();
+    context.beginPath();
+    context.arc(0, 0, 6, 0, Math.PI * 2);
+    context.fillStyle = "#d1b479";
+    context.fill();
+    context.restore();
+    context.beginPath();
+    context.arc(549, 350, 3, 0, Math.PI * 2);
+    context.fillStyle = barrier.active ? "#e45f43" : "#91a267";
+    context.fill();
+
+    const leak = network.hazards.find((hazard) => hazard.type === "pressure-leak");
+    if (leak.active) {
+      context.save();
+      for (let index = 0; index < 5; index += 1) {
+        const phase = (this.time * 0.9 + index * 0.19) % 1;
+        const x = 651 + Math.sin(this.time * 3 + index) * (3 + phase * 7);
+        const y = 370 - phase * 28;
+        context.globalAlpha = (1 - phase) * 0.62;
+        context.fillStyle = "#e7e0ce";
+        context.beginPath();
+        context.arc(x, y, 2 + phase * 3, 0, Math.PI * 2);
+        context.fill();
+      }
+      context.restore();
+    }
+
+    const obstruction = network.hazards.find((hazard) => hazard.type === "pipe-obstruction");
+    if (obstruction.active) {
+      context.save();
+      context.translate(354, 394);
+      context.fillStyle = "#242925";
+      context.strokeStyle = "#e15c42";
+      context.lineWidth = 2;
+      context.fillRect(-5, -12, 10, 24);
+      context.strokeRect(-5, -12, 10, 24);
+      context.fillStyle = "#efa057";
+      context.fillRect(-3, -3, 6, 6);
+      context.restore();
     }
   }
 
@@ -2166,13 +2375,16 @@ class Game {
         : machine.pressureCondition === "high"
           ? "HIGH PRESSURE"
           : machine.pressureCondition === "isolated" ? "ISOLATED LINE" : "";
+      const activeHazards = machine.hazardWarnings.join(", ");
       control.container.dataset.state = machine.stateCode;
       control.container.dataset.pressureCondition = machine.pressureCondition;
+      control.container.dataset.hazardActive = String(machine.hazardWarnings.length > 0);
       control.button.setAttribute("aria-pressed", String(machine.enabled));
       control.button.setAttribute(
         "aria-label",
         `${machine.name}: ${machine.status}, ${machine.metric}.` +
-          `${pressureWarning ? ` Pressure warning: ${pressureWarning}.` : ""} Click to ${action}.`,
+          `${pressureWarning ? ` Pressure warning: ${pressureWarning}.` : ""}` +
+          `${activeHazards ? ` Active hazard: ${activeHazards}.` : ""} Click to ${action}.`,
       );
       const controlsDisabled =
         this.state !== GameState.PLAYING || this.historyOpen || this.objectHistoryOpen;
@@ -2189,7 +2401,9 @@ class Game {
       control.rewindButton.setAttribute("aria-label", rewindLabel);
       control.rewindButton.title = rewindLabel;
       control.detail.textContent =
-        `${machine.status} · ${machine.metric}${pressureWarning ? ` · ⚠ ${pressureWarning}` : ""}`;
+        `${machine.status} · ${machine.metric}` +
+          `${pressureWarning ? ` · ⚠ ${pressureWarning}` : ""}` +
+          `${activeHazards ? ` · ⚠ ${activeHazards}` : ""}`;
     }
 
     const turbine = this.machineNetwork.byId.get("output-turbine");
@@ -2202,6 +2416,8 @@ class Game {
     const report = this.pressureReport;
     const isolatedCount = report.isolatedMachines.length;
     const warnings = report.pressureWarnings;
+    const activeHazards = report.activeHazards;
+    const hazardNames = activeHazards.map((hazard) => hazard.name).join(", ");
     const safeBand = `SAFE ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI · BOILERS UP TO ${MAX_STEAM_PRESSURE} PSI`;
     let state;
     let message;
@@ -2212,6 +2428,9 @@ class Game {
       if (warnings.length > 0) {
         message += ` · ${warnings.length} PRESSURE WARNING${warnings.length === 1 ? "" : "S"}`;
       }
+      if (hazardNames) {
+        message += ` · ${hazardNames}`;
+      }
     } else if (warnings.length > 0) {
       state = "warning";
       const warningNames = warnings.slice(0, 2).map(
@@ -2220,6 +2439,12 @@ class Game {
       const remaining = warnings.length - warningNames.length;
       message = `⚠ PRESSURE UNSTABLE · ${warningNames.join(", ")}` +
         (remaining > 0 ? ` +${remaining}` : "") + ` · ${safeBand}`;
+      if (hazardNames) {
+        message += ` · ${hazardNames}`;
+      }
+    } else if (activeHazards.length > 0) {
+      state = "warning";
+      message = `⚠ ACTIVE HAZARD · ${hazardNames} · NETWORK FLOW AFFECTED`;
     } else if (this.pressureBalanceComplete) {
       state = "complete";
       message = "PRESSURE BALANCED · OBJECTIVE COMPLETE";
