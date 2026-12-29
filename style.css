@@ -1510,6 +1510,28 @@ kbd {
   display: none;
 }
 
+.victory-screen {
+  border-color: #718e5f;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 55%), inset 0 0 28px rgb(131 165 101 / 10%);
+}
+
+.victory-screen h2 {
+  color: #d7e5bc;
+}
+
+.victory-screen .victory-output {
+  margin: 0 0 18px;
+  color: #b6d790;
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+}
+
+.victory-screen .return-button {
+  display: block;
+  margin: 17px auto 0;
+}
+
 .return-button {
   margin-top: 17px;
   padding: 4px;

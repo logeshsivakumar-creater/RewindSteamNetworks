@@ -31,6 +31,7 @@ const GameState = Object.freeze({
   MENU: "menu",
   PLAYING: "playing",
   PAUSED: "paused",
+  VICTORY: "victory",
 });
 
 const LEVELS = Object.freeze({
@@ -2286,6 +2287,8 @@ class Game {
     this.menu = this.getElement("#main-menu");
     this.hud = this.getElement("#game-hud");
     this.pauseScreen = this.getElement("#pause-screen");
+    this.victoryScreen = this.getElement("#victory-screen");
+    this.victoryOutput = this.getElement("#victory-output");
     this.levelHud = this.getElement("#hud-level");
     this.levelDescription = this.getElement("#level-description");
     this.levelGuide = this.getElement("#level-guide");
@@ -2358,6 +2361,8 @@ class Game {
     this.getElement("#pause-game").addEventListener("click", () => this.pauseGame());
     this.getElement("#resume-game").addEventListener("click", () => this.resumeGame());
     this.getElement("#return-to-menu").addEventListener("click", () => this.returnToMenu());
+    this.getElement("#victory-replay").addEventListener("click", () => this.startGame());
+    this.getElement("#victory-return").addEventListener("click", () => this.returnToMenu());
     this.getElement("#open-history").addEventListener("click", () => this.openHistory());
     this.getElement("#close-history").addEventListener("click", () => this.closeHistory());
     this.getElement("#resume-live").addEventListener("click", () => this.closeHistory());
@@ -2634,6 +2639,35 @@ class Game {
       this.pressureBalanceComplete =
         this.pressureBalanceTimer >= PRESSURE_BALANCE_HOLD_SECONDS;
     }
+  }
+
+  checkForVictory() {
+    if (this.state !== GameState.PLAYING || !this.pressureBalanceComplete) {
+      return;
+    }
+    const report = this.machineNetwork.getPressureSafetyReport();
+    const turbine = this.machineNetwork.byId.get("output-turbine");
+    if (!report.isSafe || !turbine.enabled || turbine.powerOutput <= 5) {
+      return;
+    }
+
+    this.state = GameState.VICTORY;
+    this.historyOpen = false;
+    this.objectHistoryOpen = false;
+    this.objectHistoryPlayback = false;
+    this.objectHistoryMachineId = null;
+    this.pendingObjectRewind = null;
+    this.historyPanel.hidden = true;
+    this.objectHistoryPanel.hidden = true;
+    this.interactionPrompt.hidden = true;
+    this.canvas.style.cursor = "";
+    this.pauseScreen.hidden = true;
+    this.victoryOutput.textContent =
+      `TURBINE ${Math.round(turbine.powerOutput)} KW · ` +
+      `${report.connectedCount}/${report.totalMachines} MACHINES SAFE`;
+    this.victoryScreen.hidden = false;
+    this.refreshMachineControls();
+    this.getElement("#victory-replay").focus();
   }
 
   operateMachine(machineId, direction = 1) {
@@ -3292,6 +3326,7 @@ class Game {
         this.refreshMachineControls();
         this.refreshObjectHistoryLiveState();
       }
+      this.checkForVictory();
     }
     this.render();
     this.input.endFrame();
@@ -3554,6 +3589,7 @@ class Game {
     this.state = GameState.PLAYING;
     this.menu.hidden = true;
     this.pauseScreen.hidden = true;
+    this.victoryScreen.hidden = true;
     this.hud.hidden = false;
     this.machineDock.hidden = false;
     this.interactionPrompt.hidden = true;
@@ -3594,6 +3630,7 @@ class Game {
     this.state = GameState.MENU;
     this.foundryTutorial.enabled = false;
     this.renderFoundryTutorial();
+    this.victoryScreen.hidden = true;
     this.historyOpen = false;
     this.objectHistoryOpen = false;
     this.objectHistoryMachineId = null;
@@ -3617,7 +3654,9 @@ class Game {
     const context = this.context;
     this.environment.render(context, this.machineNetwork, this.hoveredMachineId);
 
-    if (this.state === GameState.PLAYING || this.state === GameState.PAUSED) {
+    if (this.state === GameState.PLAYING ||
+      this.state === GameState.PAUSED ||
+      this.state === GameState.VICTORY) {
       this.objects.render(context);
     }
   }
