@@ -1,6 +1,7 @@
 const GAME_WIDTH = 960;
 const GAME_HEIGHT = 600;
 const MAX_DELTA_SECONDS = 1 / 30;
+const MAX_STEAM_PRESSURE = 100;
 
 const GameState = Object.freeze({
   MENU: "menu",
@@ -388,6 +389,9 @@ class NetworkMachine {
     this.hitRadius = hitRadius;
     this.enabled = enabled;
     this.colliders = colliders;
+    this.pressure = 0;
+    this.pressureCapacity = 1;
+    this.leakRate = 0.015;
     this.inputPressure = 0;
     this.outputPressure = 0;
   }
@@ -420,7 +424,7 @@ class NetworkMachine {
 
   update(_deltaSeconds, inputPressure) {
     this.inputPressure = inputPressure;
-    this.outputPressure = this.enabled ? inputPressure : 0;
+    this.outputPressure = this.enabled ? this.pressure : 0;
   }
 }
 
@@ -428,6 +432,7 @@ class BoilerMachine extends NetworkMachine {
   constructor(options) {
     super({ ...options, kind: "boiler" });
     this.thermalLoad = 0.76;
+    this.pressureCapacity = 3.2;
     this.pressure = this.thermalLoad * 92;
     this.outputPressure = this.pressure;
   }
@@ -435,9 +440,13 @@ class BoilerMachine extends NetworkMachine {
   update(deltaSeconds) {
     this.thermalLoad += ((this.enabled ? 1 : 0) - this.thermalLoad) *
       Math.min(1, deltaSeconds * 0.24);
-    this.pressure = this.thermalLoad * 92;
+    const generationRate = this.enabled ? 2.2 + this.thermalLoad * 2.8 : 0;
+    this.pressure = Math.max(0, Math.min(
+      MAX_STEAM_PRESSURE,
+      this.pressure + generationRate * deltaSeconds - this.pressure * 0.001 * deltaSeconds,
+    ));
     this.inputPressure = 0;
-    this.outputPressure = this.enabled ? this.pressure : 0;
+    this.outputPressure = this.pressure;
   }
 
   get status() {
@@ -448,7 +457,7 @@ class BoilerMachine extends NetworkMachine {
   }
 
   get metric() {
-    return `${Math.round(this.enabled ? this.pressure : 0)} PSI`;
+    return `${Math.round(this.pressure)} PSI`;
   }
 }
 
@@ -457,12 +466,14 @@ class PressureValve extends NetworkMachine {
     super({ ...options, kind: "valve", enabled: false });
     this.angle = 0;
     this.position = 0;
+    this.pressureCapacity = 0.5;
   }
 
   update(deltaSeconds, inputPressure) {
     this.inputPressure = inputPressure;
     this.enabled = this.position > 0;
-    this.outputPressure = inputPressure * this.position / 2 * 0.94;
+    this.pressure = Math.max(0, this.pressure - this.pressure * this.leakRate * deltaSeconds);
+    this.outputPressure = this.enabled ? this.pressure : 0;
     const targetAngle = this.position * Math.PI / 4;
     this.angle += (targetAngle - this.angle) * Math.min(1, deltaSeconds * 4);
   }
@@ -494,6 +505,14 @@ class PressureValve extends NetworkMachine {
 class PressurePipe extends NetworkMachine {
   constructor(options) {
     super({ ...options, kind: "pressure-pipe" });
+    this.pressureCapacity = 0.8;
+    this.leakRate = 0.004;
+  }
+
+  update(deltaSeconds, inputPressure) {
+    super.update(deltaSeconds, inputPressure);
+    this.pressure = Math.max(0, this.pressure - this.pressure * this.leakRate * deltaSeconds);
+    this.outputPressure = this.enabled ? this.pressure : 0;
   }
 
   get status() {
@@ -509,12 +528,15 @@ class GearTrain extends NetworkMachine {
     super({ ...options, kind: "gear-train" });
     this.angle = 0;
     this.rpm = 0;
+    this.pressureCapacity = 1.2;
   }
 
   update(deltaSeconds, inputPressure) {
     this.inputPressure = inputPressure;
-    this.outputPressure = this.enabled ? inputPressure * 0.92 : 0;
-    this.rpm = this.outputPressure > 6 ? this.outputPressure * 1.05 : 0;
+    const consumptionRate = this.enabled ? 1.1 + this.pressure * 0.008 : 0.12;
+    this.pressure = Math.max(0, this.pressure - consumptionRate * deltaSeconds);
+    this.outputPressure = this.enabled ? this.pressure : 0;
+    this.rpm = this.outputPressure > 6 ? this.outputPressure * 0.82 : 0;
     this.angle = (this.angle + this.rpm * Math.PI / 30 * deltaSeconds) % (Math.PI * 2);
   }
 
@@ -535,12 +557,17 @@ class SteamGenerator extends NetworkMachine {
     super({ ...options, kind: "steam-generator" });
     this.angle = 0;
     this.powerOutput = 0;
+    this.pressureCapacity = 0.85;
   }
 
   update(deltaSeconds, inputPressure) {
     this.inputPressure = inputPressure;
-    this.outputPressure = this.enabled ? inputPressure * 0.74 : 0;
-    this.powerOutput = this.enabled && inputPressure > 6 ? inputPressure * 0.78 : 0;
+    const consumptionRate = this.enabled ? 1.2 + this.pressure * 0.014 : 0.12;
+    this.pressure = Math.max(0, this.pressure - consumptionRate * deltaSeconds);
+    this.outputPressure = this.enabled ? this.pressure : 0;
+    this.powerOutput = this.enabled && this.outputPressure > 6
+      ? this.outputPressure * 0.78
+      : 0;
     this.angle = (this.angle + this.powerOutput * deltaSeconds * 0.035) % (Math.PI * 2);
   }
 
@@ -562,11 +589,14 @@ class OutputTurbine extends NetworkMachine {
     this.angle = 0;
     this.rpm = 0;
     this.powerOutput = 0;
+    this.pressureCapacity = 0.9;
   }
 
   update(deltaSeconds, inputPressure) {
     this.inputPressure = inputPressure;
-    this.outputPressure = this.enabled ? inputPressure * 0.96 : 0;
+    const consumptionRate = this.enabled ? 1.8 + this.pressure * 0.02 : 0.12;
+    this.pressure = Math.max(0, this.pressure - consumptionRate * deltaSeconds);
+    this.outputPressure = this.enabled ? this.pressure : 0;
     this.rpm = this.outputPressure > 6 ? this.outputPressure * 1.25 : 0;
     this.powerOutput = this.rpm > 0 ? this.rpm * 0.62 : 0;
     this.angle = (this.angle + this.rpm * Math.PI / 30 * deltaSeconds) % (Math.PI * 2);
@@ -600,6 +630,10 @@ class MachineNetwork {
       { from: "valve-east", to: "pipe-turbine", efficiency: 1 },
       { from: "pipe-turbine", to: "output-turbine", efficiency: 1 },
     ];
+    for (const connection of this.connections) {
+      connection.conductance = 0.75;
+      connection.flowRate = 0;
+    }
     this.reset();
   }
 
@@ -671,16 +705,91 @@ class MachineNetwork {
   }
 
   update(deltaSeconds) {
-    for (const machine of this.machines) {
-      const inputPressure = this.connections.reduce((pressure, connection) => {
-        if (connection.to !== machine.id) {
-          return pressure;
+    const pressureChanges = new Map(this.machines.map((machine) => [machine.id, 0]));
+    const incomingPressure = new Map(
+      this.machines.map((machine) => [machine.id, { weighted: 0, flow: 0 }]),
+    );
+
+    for (const connection of this.connections) {
+      const source = this.byId.get(connection.from);
+      const target = this.byId.get(connection.to);
+      connection.flowRate = 0;
+      if (!this.isConnectionOpen(source, target)) {
+        continue;
+      }
+
+      let valveConductance = 1;
+      for (const endpoint of [source, target]) {
+        if (endpoint.kind === "valve") {
+          valveConductance *= Math.sqrt(endpoint.position / 2);
         }
-        return pressure +
-          this.byId.get(connection.from).outputPressure * connection.efficiency;
-      }, 0);
-      machine.update(deltaSeconds, Math.min(100, inputPressure));
+      }
+      const pressureDifference = source.outputPressure - target.pressure;
+      const flowRate = pressureDifference * connection.conductance * valveConductance;
+      connection.flowRate = flowRate;
+      if (flowRate === 0) {
+        continue;
+      }
+
+      const receivingMachine = flowRate > 0 ? target : source;
+      const supplyingPressure = flowRate > 0 ? source.outputPressure : target.pressure;
+      const incoming = incomingPressure.get(receivingMachine.id);
+      incoming.weighted += supplyingPressure * Math.abs(flowRate);
+      incoming.flow += Math.abs(flowRate);
+      const transfer = Math.abs(flowRate) * deltaSeconds;
+      if (transfer === 0) {
+        continue;
+      }
+
+      if (flowRate > 0) {
+        pressureChanges.set(
+          source.id,
+          pressureChanges.get(source.id) - transfer / source.pressureCapacity,
+        );
+        pressureChanges.set(
+          target.id,
+          pressureChanges.get(target.id) +
+            transfer * connection.efficiency / target.pressureCapacity,
+        );
+      } else {
+        pressureChanges.set(
+          target.id,
+          pressureChanges.get(target.id) - transfer / target.pressureCapacity,
+        );
+        pressureChanges.set(
+          source.id,
+          pressureChanges.get(source.id) +
+            transfer * connection.efficiency / source.pressureCapacity,
+        );
+      }
     }
+
+    for (const machine of this.machines) {
+      const pressureChange = pressureChanges.get(machine.id);
+      machine.pressure = Math.max(
+        0,
+        Math.min(MAX_STEAM_PRESSURE, machine.pressure + pressureChange),
+      );
+      const incoming = incomingPressure.get(machine.id);
+      const input = incoming.flow > 0 ? incoming.weighted / incoming.flow : 0;
+      machine.update(deltaSeconds, input);
+    }
+  }
+
+  isConnectionOpen(source, target) {
+    for (const machine of [source, target]) {
+      if (machine.kind === "pressure-pipe" && !machine.enabled) {
+        return false;
+      }
+      if (machine.kind === "valve" && machine.position === 0) {
+        return false;
+      }
+      if (["gear-train", "steam-generator", "output-turbine"].includes(machine.kind) &&
+        !machine.enabled) {
+        return false;
+      }
+    }
+    return true;
   }
 
   hitTest(x, y) {
@@ -765,8 +874,8 @@ class MachineNetwork {
     if (machine.kind === "valve") {
       machine.position = state.valvePosition;
     }
-    if ("pressure" in machine) {
-      machine.pressure = state.pressure;
+    machine.pressure = state.pressure;
+    if (machine.kind === "boiler") {
       machine.thermalLoad = state.thermalLoad;
     }
     if ("rpm" in machine) {
@@ -1215,7 +1324,7 @@ class FactoryEnvironment {
       }
     }
 
-    this.drawGauge(context, x + width / 2, y + 58, 25, machine.pressure / 92);
+    this.drawGauge(context, x + width / 2, y + 58, 25, machine.pressure / MAX_STEAM_PRESSURE);
 
     const fireX = x + width / 2;
     const fireY = y + height - 64;
