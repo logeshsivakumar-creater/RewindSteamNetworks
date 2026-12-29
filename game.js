@@ -456,19 +456,38 @@ class PressureValve extends NetworkMachine {
   constructor(options) {
     super({ ...options, kind: "valve", enabled: false });
     this.angle = 0;
+    this.position = 0;
   }
 
   update(deltaSeconds, inputPressure) {
     this.inputPressure = inputPressure;
-    this.outputPressure = this.enabled ? inputPressure * 0.94 : 0;
-    const targetAngle = this.enabled ? Math.PI / 3 : 0;
+    this.enabled = this.position > 0;
+    this.outputPressure = inputPressure * this.position / 2 * 0.94;
+    const targetAngle = this.position * Math.PI / 4;
     this.angle += (targetAngle - this.angle) * Math.min(1, deltaSeconds * 4);
   }
 
+  rotate(direction) {
+    this.position = Math.max(0, Math.min(2, this.position + Math.sign(direction)));
+    this.enabled = this.position > 0;
+  }
+
+  toggle() {
+    this.rotate(1);
+  }
+
   get status() {
-    return this.enabled
-      ? this.outputPressure > 6 ? "OPEN · FLOWING" : "OPEN · NO FEED"
-      : "CLOSED";
+    if (this.position === 0) {
+      return "CLOSED";
+    }
+    if (this.position === 1) {
+      return "HALF OPEN";
+    }
+    return this.outputPressure > 6 ? "OPEN · FLOWING" : "OPEN · NO FEED";
+  }
+
+  get metric() {
+    return `${Math.round(this.outputPressure)} PSI · ${this.position * 45}°`;
   }
 }
 
@@ -479,7 +498,7 @@ class PressurePipe extends NetworkMachine {
 
   get status() {
     if (!this.enabled) {
-      return "ISOLATED";
+      return "DISCONNECTED";
     }
     return this.outputPressure > 6 ? "FLOWING" : "NO FEED";
   }
@@ -676,6 +695,17 @@ class MachineNetwork {
 
   getNearbyMachine(x, y) {
     return this.machines
+      .map((machine) => ({
+        machine,
+        distance: Math.hypot(x - machine.x, y - machine.y),
+      }))
+      .filter(({ machine, distance }) => distance <= machine.hitRadius + 24)
+      .sort((left, right) => left.distance - right.distance)[0]?.machine ?? null;
+  }
+
+  getNearbyValve(x, y) {
+    return this.machines
+      .filter((machine) => machine.kind === "valve")
       .map((machine) => ({
         machine,
         distance: Math.hypot(x - machine.x, y - machine.y),
@@ -1480,6 +1510,8 @@ class Game {
       }
     });
     this.canvas.addEventListener("click", (event) => this.handleCanvasClick(event));
+    this.canvas.addEventListener("wheel", (event) => this.handleCanvasWheel(event), { passive: false });
+    this.canvas.addEventListener("contextmenu", (event) => this.handleCanvasContextMenu(event));
     this.canvas.addEventListener("pointermove", (event) => this.handleCanvasPointerMove(event));
     this.canvas.addEventListener("pointerleave", () => {
       this.hoveredMachineId = null;
@@ -1512,7 +1544,7 @@ class Game {
       const detail = document.createElement("span");
       detail.className = "machine-control-status";
       button.append(name, detail);
-      button.addEventListener("click", () => this.toggleMachine(machine.id));
+      button.addEventListener("click", () => this.operateMachine(machine.id));
       this.machineControls.append(button);
       this.machineButtons.set(machine.id, { button, detail });
     }
@@ -1522,8 +1554,10 @@ class Game {
     for (const machine of this.machineNetwork.machines) {
       const control = this.machineButtons.get(machine.id);
       const action = machine.kind === "valve"
-        ? machine.enabled ? "close" : "open"
-        : machine.enabled ? "switch off" : "switch on";
+        ? "rotate clockwise 45 degrees"
+        : machine.kind === "pressure-pipe"
+          ? machine.enabled ? "disconnect the pipe" : "connect the pipe"
+          : machine.enabled ? "switch off" : "switch on";
       control.button.dataset.state = machine.stateCode;
       control.button.setAttribute("aria-pressed", String(machine.enabled));
       control.button.setAttribute(
@@ -1539,7 +1573,7 @@ class Game {
       `TURBINE OUTPUT ${Math.round(turbine.powerOutput)} KW · FEED ${Math.round(turbine.inputPressure)} PSI`;
   }
 
-  toggleMachine(machineId) {
+  operateMachine(machineId, direction = 1) {
     if (this.state !== GameState.PLAYING) {
       return;
     }
@@ -1548,7 +1582,12 @@ class Game {
       throw new Error(`Unknown machine "${machineId}".`);
     }
 
-    machine.toggle();
+    if (machine.kind === "valve") {
+      machine.rotate(direction);
+    } else {
+      machine.toggle();
+    }
+    this.machineNetwork.update(0);
     this.sound.play("select");
     this.refreshMachineControls();
     this.updateInteractionPrompt();
@@ -1563,13 +1602,37 @@ class Game {
   }
 
   handleCanvasClick(event) {
-    if (this.state !== GameState.PLAYING) {
+    if (this.state !== GameState.PLAYING || event.button !== 0) {
       return;
     }
     const point = this.getCanvasPoint(event);
     const machine = this.machineNetwork.hitTest(point.x, point.y);
     if (machine) {
-      this.toggleMachine(machine.id);
+      this.operateMachine(machine.id);
+    }
+  }
+
+  handleCanvasWheel(event) {
+    if (this.state !== GameState.PLAYING) {
+      return;
+    }
+    const point = this.getCanvasPoint(event);
+    const machine = this.machineNetwork.hitTest(point.x, point.y);
+    if (machine?.kind === "valve") {
+      event.preventDefault();
+      this.operateMachine(machine.id, event.deltaY < 0 ? 1 : -1);
+    }
+  }
+
+  handleCanvasContextMenu(event) {
+    if (this.state !== GameState.PLAYING) {
+      return;
+    }
+    const point = this.getCanvasPoint(event);
+    const machine = this.machineNetwork.hitTest(point.x, point.y);
+    if (machine?.kind === "valve") {
+      event.preventDefault();
+      this.operateMachine(machine.id, -1);
     }
   }
 
@@ -1620,6 +1683,10 @@ class Game {
     } else if (this.state === GameState.PLAYING && this.input.wasPressed("Escape")) {
       this.pauseGame();
     } else if (this.state === GameState.PLAYING &&
+      this.input.wasPressed("KeyQ") &&
+      !this.input.isControlFocused()) {
+      this.rotateNearbyValve(-1);
+    } else if (this.state === GameState.PLAYING &&
       this.input.wasPressed("KeyE") &&
       !this.input.isControlFocused()) {
       this.interactWithNearbyMachine();
@@ -1635,7 +1702,18 @@ class Game {
     }
     const machine = this.machineNetwork.getNearbyMachine(player.x, player.y);
     if (machine) {
-      this.toggleMachine(machine.id);
+      this.operateMachine(machine.id);
+    }
+  }
+
+  rotateNearbyValve(direction) {
+    const player = this.objects.objects.find((object) => object instanceof Player);
+    if (!player) {
+      return;
+    }
+    const valve = this.machineNetwork.getNearbyValve(player.x, player.y);
+    if (valve) {
+      this.operateMachine(valve.id, direction);
     }
   }
 
@@ -1650,9 +1728,11 @@ class Game {
     }
 
     const action = machine.kind === "valve"
-      ? machine.enabled ? "CLOSE" : "OPEN"
-      : machine.enabled ? "TOGGLE OFF" : "TURN ON";
-    const prompt = `E  /  ${action} ${machine.name}`;
+      ? `Q / E  ·  TURN ${machine.name} (${machine.position * 45}°)`
+      : machine.kind === "pressure-pipe"
+        ? `E  ·  ${machine.enabled ? "DISCONNECT" : "CONNECT"} ${machine.name}`
+        : `E  ·  ${machine.enabled ? "SWITCH OFF" : "SWITCH ON"} ${machine.name}`;
+    const prompt = action;
     if (this.interactionPrompt.textContent !== prompt) {
       this.interactionPrompt.textContent = prompt;
     }
