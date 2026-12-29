@@ -1219,6 +1219,12 @@ kbd {
   color: #f0d7a8;
 }
 
+.object-history-feedback[data-mode="impact"] {
+  border-left-color: #d65b43;
+  background: rgb(61 30 24 / 82%);
+  color: #ffbf8c;
+}
+
 .object-history-track {
   overflow-x: auto;
   padding: 4px 4px 9px;

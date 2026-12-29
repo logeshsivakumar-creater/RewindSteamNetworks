@@ -905,6 +905,44 @@ class MachineNetwork {
     };
   }
 
+  getDependencyImpact(machineId) {
+    const machine = this.byId.get(machineId);
+    if (!machine) {
+      throw new Error(`Unknown machine "${machineId}".`);
+    }
+
+    const collect = (reverse) => {
+      const visited = new Set([machine.id]);
+      const pending = [machine];
+      while (pending.length > 0) {
+        const current = pending.shift();
+        for (const connection of this.connections) {
+          const from = reverse ? connection.to : connection.from;
+          const to = reverse ? connection.from : connection.to;
+          if (from !== current.id) {
+            continue;
+          }
+          const source = this.byId.get(connection.from);
+          const target = this.byId.get(connection.to);
+          const next = this.byId.get(to);
+          if (!this.isConnectionValid(connection, source, target) ||
+            !next || visited.has(next.id)) {
+            continue;
+          }
+          visited.add(next.id);
+          pending.push(next);
+        }
+      }
+      return this.machines.filter((candidate) =>
+        candidate.id !== machine.id && visited.has(candidate.id));
+    };
+
+    return {
+      upstream: collect(true),
+      downstream: collect(false),
+    };
+  }
+
   hitTest(x, y) {
     return this.machines
       .map((machine) => ({
@@ -1990,6 +2028,7 @@ class Game {
     this.objectHistoryCursor = 0;
     this.objectHistoryPlayback = false;
     this.objectHistoryPlaybackTimer = 0;
+    this.pendingObjectRewind = null;
     this.hoveredMachineId = null;
     this.environment = new FactoryEnvironment();
     this.sound = new SoundManager(
@@ -2143,7 +2182,7 @@ class Game {
         controlsDisabled || rewindCount === 0;
       control.rewindCount.textContent = String(rewindCount);
       const rewindLabel = rewindCount > 0
-        ? `Rewind the most recent action on ${machine.name}. ` +
+        ? `Review the most recent action on ${machine.name} and its network dependencies before confirming a rewind. ` +
           `${rewindCount} ${rewindCount === 1 ? "action" : "actions"} available. ` +
           `Most recent: ${lastAction.label}.`
         : `No previous actions are recorded for ${machine.name}.`;
@@ -2253,13 +2292,19 @@ class Game {
     if (this.state !== GameState.PLAYING || this.historyOpen || this.objectHistoryOpen) {
       return;
     }
-    const result = this.machineHistory.rewindObjectAction(this.machineNetwork, machineId);
-    if (!result) {
+    const actions = this.machineHistory.getObjectActions(machineId);
+    if (actions.length === 0) {
       return;
     }
-    this.sound.play("select");
-    this.refreshMachineControls();
-    this.updateInteractionPrompt();
+    this.openObjectHistory(machineId);
+    this.objectHistoryCursor = actions.length - 1;
+    this.pendingObjectRewind = {
+      machineId,
+      index: this.objectHistoryCursor,
+      actionId: actions[this.objectHistoryCursor].id,
+    };
+    this.renderObjectHistory();
+    this.showObjectRewindPreview(machineId, this.objectHistoryCursor);
   }
 
   formatHistoryTime(seconds) {
@@ -2296,6 +2341,7 @@ class Game {
     this.objectHistoryCursor = this.machineHistory.getObjectActions(machineId).length;
     this.objectHistoryPlayback = false;
     this.objectHistoryPlaybackTimer = 0;
+    this.pendingObjectRewind = null;
     this.objectHistoryOpen = true;
     this.objectHistoryPanel.hidden = false;
     this.interactionPrompt.hidden = true;
@@ -2312,6 +2358,7 @@ class Game {
     this.objectHistoryOpen = false;
     this.objectHistoryPanel.hidden = true;
     this.objectHistoryMachineId = null;
+    this.pendingObjectRewind = null;
     this.refreshMachineControls();
     this.updateInteractionPrompt();
     this.canvas.focus();
@@ -2370,6 +2417,20 @@ class Game {
       : this.objectHistoryCursor < actions.length ? "RESUME REVIEW" : "PLAY REVIEW";
     this.objectHistoryPlayButton.setAttribute("aria-pressed", String(this.objectHistoryPlayback));
     this.objectHistoryRewindButton.disabled = this.objectHistoryCursor >= actions.length;
+    const selectedAction = actions[this.objectHistoryCursor];
+    const isPendingRewind = Boolean(
+      selectedAction &&
+      this.pendingObjectRewind?.machineId === machine.id &&
+      this.pendingObjectRewind.actionId === selectedAction.id,
+    );
+    this.objectHistoryRewindButton.textContent =
+      isPendingRewind ? "CONFIRM REWIND" : "REVIEW REWIND IMPACT";
+    this.objectHistoryRewindButton.setAttribute(
+      "aria-label",
+      isPendingRewind
+        ? `Confirm rewinding ${machine.name} after reviewing its network dependencies.`
+        : `Review the network impact before rewinding ${machine.name}.`,
+    );
     this.objectHistoryFeedback.dataset.mode = this.objectHistoryPlayback
       ? "playing"
       : this.objectHistoryCursor < actions.length ? "paused" : "live";
@@ -2435,6 +2496,7 @@ class Game {
       return;
     }
     this.objectHistoryPlayback = false;
+    this.pendingObjectRewind = null;
     this.objectHistoryCursor = index;
     this.renderObjectHistory();
   }
@@ -2444,6 +2506,7 @@ class Game {
       return;
     }
     this.objectHistoryPlayback = false;
+    this.pendingObjectRewind = null;
     this.objectHistoryCursor -= 1;
     this.renderObjectHistory();
   }
@@ -2453,6 +2516,7 @@ class Game {
     if (actions.length === 0) {
       return;
     }
+    this.pendingObjectRewind = null;
     if (this.objectHistoryPlayback) {
       this.objectHistoryPlayback = false;
     } else {
@@ -2488,22 +2552,59 @@ class Game {
       return;
     }
     const machine = this.machineNetwork.byId.get(this.objectHistoryMachineId);
+    const action = actions[this.objectHistoryCursor];
+    const pending = this.pendingObjectRewind;
+    if (!pending || pending.machineId !== machine.id ||
+      pending.actionId !== action.id) {
+      this.objectHistoryPlayback = false;
+      this.objectHistoryPlaybackTimer = 0;
+      this.pendingObjectRewind = {
+        machineId: machine.id,
+        index: this.objectHistoryCursor,
+        actionId: action.id,
+      };
+      this.renderObjectHistory();
+      this.showObjectRewindPreview(machine.id, this.objectHistoryCursor);
+      return;
+    }
+
     const result = this.machineHistory.rewindObjectActionAt(
       this.machineNetwork,
       machine.id,
-      this.objectHistoryCursor,
+      pending.index,
     );
     if (!result) {
+      this.pendingObjectRewind = null;
+      this.renderObjectHistory();
       return;
     }
     this.objectHistoryPlayback = false;
+    this.pendingObjectRewind = null;
     this.objectHistoryCursor = result.remaining;
     this.sound.play("select");
     this.refreshMachineControls();
     this.renderObjectHistory();
     this.objectHistoryFeedback.dataset.mode = "rewound";
     this.objectHistoryFeedback.textContent =
-      `UNDID ${result.label} ON ${machine.name}. ONLY THIS MACHINE WAS RESTORED; THE NETWORK KEEPS RUNNING.`;
+      `UNDID ${result.label} ON ${machine.name}. ONLY THIS MACHINE WAS RESTORED; ` +
+      "DEPENDENT MACHINES KEPT RUNNING AND ARE REBALANCING.";
+  }
+
+  showObjectRewindPreview(machineId, actionIndex) {
+    const machine = this.machineNetwork.byId.get(machineId);
+    const action = this.machineHistory.getObjectActions(machineId)[actionIndex];
+    if (!machine || !action) {
+      throw new Error(`Cannot preview a missing rewind action for "${machineId}".`);
+    }
+    const impact = this.machineNetwork.getDependencyImpact(machineId);
+    const upstream = impact.upstream.map((dependency) => dependency.name).join(" → ") || "NONE";
+    const downstream = impact.downstream.map((dependent) => dependent.name).join(" → ") || "NONE";
+    this.objectHistoryFeedback.dataset.mode = "impact";
+    this.objectHistoryFeedback.textContent =
+      `REWIND IMPACT · UNDO ${action.label} ON ${machine.name}. ` +
+      `UPSTREAM: ${upstream}. DOWNSTREAM AFFECTED: ${downstream}. ` +
+      "ONLY THE SELECTED MACHINE WILL RESTORE; THE NETWORK AND DEPENDENTS KEEP RUNNING. " +
+      "CONFIRM TO APPLY.";
   }
 
   closeHistory() {
@@ -2797,7 +2898,7 @@ class Game {
         ? `E  ·  ${machine.enabled ? "DISCONNECT" : "CONNECT"} ${machine.name}`
         : `E  ·  ${machine.enabled ? "SWITCH OFF" : "SWITCH ON"} ${machine.name}`;
     const rewind = this.machineHistory.getObjectActionCount(machine.id) > 0
-      ? " · R REWINDS THIS MACHINE'S LAST ACTION"
+      ? " · R REVIEWS DEPENDENCIES BEFORE REWIND"
       : "";
     const prompt = `${action}${rewind}`;
     if (this.interactionPrompt.textContent !== prompt) {
@@ -2833,6 +2934,7 @@ class Game {
     this.objectHistoryOpen = false;
     this.objectHistoryMachineId = null;
     this.objectHistoryPlayback = false;
+    this.pendingObjectRewind = null;
     this.historyPanel.hidden = true;
     this.objectHistoryPanel.hidden = true;
     this.objects.clear();
@@ -2885,6 +2987,7 @@ class Game {
     this.objectHistoryOpen = false;
     this.objectHistoryMachineId = null;
     this.objectHistoryPlayback = false;
+    this.pendingObjectRewind = null;
     this.historyPanel.hidden = true;
     this.objectHistoryPanel.hidden = true;
     this.machineHistory.reset();
