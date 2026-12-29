@@ -46,8 +46,8 @@ const LEVELS = Object.freeze({
     playerSpeed: 220,
   },
   switchyard: {
-    name: "THE SWITCHYARD",
-    description: "A sprawling network. Move fast and keep your bearings.",
+    name: "THE PRESSURE MAZE",
+    description: "Three boilers feed a shared pipeline maze. Route the competing pressure streams around moving blockers and rotating gates.",
     playerSpeed: 310,
   },
 });
@@ -720,7 +720,7 @@ class OutputTurbine extends NetworkMachine {
 
 class MachineNetwork {
   constructor() {
-    this.connections = [
+    this.baseConnections = [
       { from: "boiler-west", to: "pipe-intake", efficiency: 1 },
       { from: "pipe-intake", to: "valve-west", efficiency: 1 },
       { from: "valve-west", to: "pipe-drive", efficiency: 1 },
@@ -734,21 +734,29 @@ class MachineNetwork {
       { from: "valve-east", to: "pipe-turbine", efficiency: 1 },
       { from: "pipe-turbine", to: "output-turbine", efficiency: 1 },
     ];
-    for (const connection of this.connections) {
-      connection.id = `${connection.from}->${connection.to}`;
-      connection.conductance = 0.75;
-      connection.flowRate = 0;
-    }
+    this.configureConnections(this.baseConnections);
     this.hazards = [
       {
         id: "moving-blocker",
         name: "MOVING RAM",
         type: "moving-blocker",
         connectionId: "pipe-drive->gear-train",
+        levels: ["boiler", "switchyard"],
         period: 30,
         start: 14,
         duration: 2.5,
         position: 0,
+        path: [[386, 391], [440, 391], [496, 370]],
+        collider: {
+          type: "rect",
+          x: 390,
+          y: 370,
+          width: 18,
+          height: 20,
+          jumpable: true,
+          jumpClearance: 20,
+          active: false,
+        },
         active: false,
       },
       {
@@ -756,8 +764,44 @@ class MachineNetwork {
         name: "ROTATING BARRIER",
         type: "rotating-barrier",
         connectionId: "pipe-generator->steam-generator",
+        levels: ["boiler", "switchyard"],
         angle: 0,
         conductanceFactor: 1,
+        visualPosition: { x: 549, y: 350 },
+        active: false,
+      },
+      {
+        id: "crossfeed-ram",
+        name: "CROSSFEED RAM",
+        type: "moving-blocker",
+        connectionId: "pipe-crossfeed->pipe-header",
+        levels: ["switchyard"],
+        period: 22,
+        start: 8,
+        duration: 3,
+        position: 0,
+        path: [[610, 278], [650, 278]],
+        collider: {
+          type: "rect",
+          x: 610,
+          y: 268,
+          width: 18,
+          height: 20,
+          jumpable: true,
+          jumpClearance: 20,
+          active: false,
+        },
+        active: false,
+      },
+      {
+        id: "crossfeed-gate",
+        name: "CROSSFEED GATE",
+        type: "rotating-barrier",
+        connectionId: "pipe-header->pipe-output",
+        levels: ["switchyard"],
+        angle: 0,
+        conductanceFactor: 1,
+        visualPosition: { x: 650, y: 315 },
         active: false,
       },
       {
@@ -765,6 +809,7 @@ class MachineNetwork {
         name: "PRESSURE LEAK",
         type: "pressure-leak",
         machineId: "pipe-output",
+        levels: ["boiler", "switchyard"],
         period: 34,
         start: 19,
         duration: 3,
@@ -776,28 +821,34 @@ class MachineNetwork {
         name: "PIPE OBSTRUCTION",
         type: "pipe-obstruction",
         connectionId: "pipe-intake->valve-west",
+        levels: ["boiler", "switchyard"],
         period: 38,
         start: 24,
         duration: 2.5,
         active: false,
       },
     ];
-    this.hazardBlockerCollider = {
-      type: "rect",
-      x: 390,
-      y: 370,
-      width: 18,
-      height: 20,
-      jumpable: true,
-      jumpClearance: 20,
-      active: false,
-    };
+    this.hazardBlockerCollider = this.hazards.find(
+      (hazard) => hazard.id === "moving-blocker",
+    ).collider;
     this.hazardTime = 0;
     this.hazardsEnabled = true;
+    this.levelId = "boiler";
     this.reset();
   }
 
+  configureConnections(definitions) {
+    this.connections = definitions.map((connection) => ({
+      ...connection,
+      id: `${connection.from}->${connection.to}`,
+      conductance: connection.conductance || 0.75,
+      flowRate: 0,
+    }));
+  }
+
   reset() {
+    this.levelId = "boiler";
+    this.configureConnections(this.baseConnections);
     this.machines = [
       new BoilerMachine({
         id: "boiler-west", name: "BOILER A", x: 215, y: 334, hitRadius: 80,
@@ -863,10 +914,57 @@ class MachineNetwork {
     this.byId = new Map(this.machines.map((machine) => [machine.id, machine]));
     this.colliders = [
       ...this.machines.flatMap((machine) => machine.colliders),
-      this.hazardBlockerCollider,
+      ...this.hazards
+        .filter((hazard) => hazard.type === "moving-blocker")
+        .map((hazard) => hazard.collider),
     ];
     this.hazardTime = 0;
     this.updateHazards(0);
+  }
+
+  configureSwitchyard() {
+    this.levelId = "switchyard";
+    this.machines.push(
+      new BoilerMachine({
+        id: "boiler-central", name: "BOILER C", x: 480, y: 194, hitRadius: 44,
+        colliders: [{ type: "rect", x: 430, y: 143, width: 100, height: 105 }],
+      }),
+      new PressurePipe({
+        id: "pipe-reserve", name: "RESERVE PIPE", x: 480, y: 258, hitRadius: 15,
+        colliders: [{ type: "rect", x: 474, y: 246, width: 12, height: 25, jumpable: true, jumpClearance: 20 }],
+      }),
+      new PressureValve({
+        id: "valve-reserve", name: "CROSSFEED VALVE", x: 480, y: 278, hitRadius: 27,
+        colliders: [{ type: "circle", x: 480, y: 278, radius: 14, jumpable: true, jumpClearance: 20 }],
+      }),
+      new PressurePipe({
+        id: "pipe-crossfeed", name: "CROSSFEED PIPE", x: 555, y: 278, hitRadius: 17,
+        colliders: [{ type: "rect", x: 489, y: 272, width: 122, height: 12, jumpable: true, jumpClearance: 18 }],
+      }),
+      new PressurePipe({
+        id: "pipe-header", name: "HIGH-PRESSURE HEADER", x: 650, y: 315, hitRadius: 16,
+        colliders: [{ type: "rect", x: 644, y: 278, width: 12, height: 72, jumpable: true, jumpClearance: 18 }],
+      }),
+    );
+    this.byId = new Map(this.machines.map((machine) => [machine.id, machine]));
+    this.colliders = [
+      ...this.machines.flatMap((machine) => machine.colliders),
+      ...this.hazards
+        .filter((hazard) => hazard.type === "moving-blocker")
+        .map((hazard) => hazard.collider),
+    ];
+    this.configureConnections([
+      ...this.baseConnections,
+      { from: "boiler-central", to: "pipe-reserve", efficiency: 1 },
+      { from: "pipe-reserve", to: "valve-reserve", efficiency: 1 },
+      { from: "valve-reserve", to: "pipe-crossfeed", efficiency: 1 },
+      { from: "pipe-crossfeed", to: "pipe-header", efficiency: 0.92 },
+      { from: "pipe-header", to: "pipe-output", efficiency: 0.9 },
+    ]);
+    for (const machineId of ["gear-train", "steam-generator", "output-turbine"]) {
+      this.byId.get(machineId).enabled = false;
+    }
+    this.update(0);
   }
 
   configureFoundryTutorial() {
@@ -881,8 +979,9 @@ class MachineNetwork {
     this.update(0);
   }
 
-  setHazardsEnabled(enabled) {
+  setHazardsEnabled(enabled, levelId = this.levelId) {
     this.hazardsEnabled = enabled;
+    this.levelId = levelId;
     this.updateHazards(0);
   }
 
@@ -977,22 +1076,48 @@ class MachineNetwork {
     if (!this.hazardsEnabled) {
       for (const hazard of this.hazards) {
         hazard.active = false;
+        if (hazard.collider) {
+          hazard.collider.active = false;
+        }
       }
-      this.hazardBlockerCollider.active = false;
       return;
     }
 
     for (const hazard of this.hazards) {
+      if (hazard.levels && !hazard.levels.includes(this.levelId)) {
+        hazard.active = false;
+        if (hazard.collider) {
+          hazard.collider.active = false;
+        }
+        continue;
+      }
+
       if (hazard.type === "moving-blocker") {
         const phase = this.hazardTime % hazard.period;
         hazard.active = phase >= hazard.start && phase < hazard.start + hazard.duration;
         hazard.position = (Math.sin(this.hazardTime * 0.8) + 1) / 2;
-        const distance = hazard.position * 110;
-        const x = distance < 54 ? 386 + distance : 440 + distance - 54;
-        const y = distance < 54 ? 391 : 391 - Math.min(1, (distance - 54) / 56) * 21;
-        this.hazardBlockerCollider.x = x - this.hazardBlockerCollider.width / 2;
-        this.hazardBlockerCollider.y = y - this.hazardBlockerCollider.height / 2;
-        this.hazardBlockerCollider.active = hazard.active;
+        const pathLength = hazard.path.slice(1).reduce((length, point, index) => {
+          const previous = hazard.path[index];
+          return length + Math.hypot(point[0] - previous[0], point[1] - previous[1]);
+        }, 0);
+        let distance = hazard.position * pathLength;
+        let x = hazard.path[0][0];
+        let y = hazard.path[0][1];
+        for (let index = 1; index < hazard.path.length; index += 1) {
+          const previous = hazard.path[index - 1];
+          const point = hazard.path[index];
+          const segmentLength = Math.hypot(point[0] - previous[0], point[1] - previous[1]);
+          if (distance <= segmentLength) {
+            const progress = segmentLength === 0 ? 0 : distance / segmentLength;
+            x = previous[0] + (point[0] - previous[0]) * progress;
+            y = previous[1] + (point[1] - previous[1]) * progress;
+            break;
+          }
+          distance -= segmentLength;
+        }
+        hazard.collider.x = x - hazard.collider.width / 2;
+        hazard.collider.y = y - hazard.collider.height / 2;
+        hazard.collider.active = hazard.active;
       } else if (hazard.type === "rotating-barrier") {
         hazard.angle = (this.hazardTime * 2.4) % (Math.PI * 2);
         hazard.conductanceFactor = 0.15 + 0.85 * Math.abs(Math.cos(hazard.angle));
@@ -1457,13 +1582,29 @@ class FactoryEnvironment {
     this.drawPipe(context, [[354, 394], [386, 394], [440, 394], [440, 370], [454, 370]], 10);
     this.drawPipe(context, [[536, 350], [563, 350]], 10);
     this.drawPipe(context, [[644, 350], [661, 350], [661, 386], [696, 386]], 11);
+    if (network.levelId === "switchyard") {
+      this.drawPipe(context, [[480, 243], [480, 278]], 10);
+      this.drawPipe(context, [[480, 278], [610, 278]], 11);
+      this.drawPipe(context, [[610, 278], [650, 278], [650, 350]], 10);
+    }
     this.drawPressureFlow(context, network);
     this.drawBoiler(context, 128, 229, 174, 207, network.byId.get("boiler-west"));
     this.drawBoiler(context, 730, 232, 191, 204, network.byId.get("boiler-east"));
+    if (network.levelId === "switchyard") {
+      this.drawBoiler(context, 430, 143, 100, 105, network.byId.get("boiler-central"));
+    }
     this.drawSteamGenerator(context, network.byId.get("steam-generator"));
     this.drawTurbine(context, network.byId.get("output-turbine"));
     this.drawSteam(context);
     this.drawMechanisms(context, network);
+    if (network.levelId === "switchyard") {
+      this.drawValve(context, 480, 278, 17,
+        network.byId.get("valve-reserve").angle,
+        network.byId.get("valve-reserve").enabled);
+      this.drawStatusLamp(context, 480, 258, network.byId.get("pipe-reserve").isOperating);
+      this.drawStatusLamp(context, 555, 278, network.byId.get("pipe-crossfeed").isOperating);
+      this.drawStatusLamp(context, 650, 315, network.byId.get("pipe-header").isOperating);
+    }
     this.drawWalkways(context);
     this.drawForegroundPipes(context);
     this.drawNetworkIndicators(context, network);
@@ -1879,6 +2020,13 @@ class FactoryEnvironment {
       { machine: "pipe-bypass", points: [[730, 400], [696, 386]] },
       { machine: "pipe-turbine", points: [[696, 386], [696, 340], [682, 340]] },
     ];
+    if (network.levelId === "switchyard") {
+      routes.push(
+        { machine: "pipe-reserve", points: [[480, 243], [480, 258]] },
+        { machine: "pipe-crossfeed", points: [[480, 278], [610, 278]] },
+        { machine: "pipe-header", points: [[610, 278], [650, 278], [650, 350]] },
+      );
+    }
 
     context.save();
     context.lineCap = "round";
@@ -1926,6 +2074,13 @@ class FactoryEnvironment {
       { id: "pipe-bypass", x: 741, y: 400 },
       { id: "pipe-turbine", x: 696, y: 357 },
     ];
+    if (network.levelId === "switchyard") {
+      indicators.push(
+        { id: "pipe-reserve", x: 480, y: 258 },
+        { id: "pipe-crossfeed", x: 555, y: 278 },
+        { id: "pipe-header", x: 650, y: 315 },
+      );
+    }
     for (const indicator of indicators) {
       const machine = network.byId.get(indicator.id);
       this.drawStatusLamp(context, indicator.x, indicator.y, machine.isOperating);
@@ -1933,44 +2088,48 @@ class FactoryEnvironment {
   }
 
   drawHazards(context, network) {
-    const blocker = network.hazards.find((hazard) => hazard.type === "moving-blocker");
-    const blockerX = network.hazardBlockerCollider.x + network.hazardBlockerCollider.width / 2;
-    const blockerY = network.hazardBlockerCollider.y + network.hazardBlockerCollider.height / 2;
-    context.save();
-    context.translate(blockerX, blockerY);
-    const blockerMetal = context.createLinearGradient(-9, 0, 9, 0);
-    blockerMetal.addColorStop(0, "#222825");
-    blockerMetal.addColorStop(0.5, "#a18a62");
-    blockerMetal.addColorStop(1, "#272d2a");
-    context.fillStyle = blockerMetal;
-    context.strokeStyle = blocker.active ? "#dc6045" : "#84724f";
-    context.lineWidth = 2;
-    context.fillRect(-9, -10, 18, 20);
-    context.strokeRect(-9, -10, 18, 20);
-    context.fillStyle = blocker.active ? "#f56b4c" : "#d4ad65";
-    context.fillRect(-2, -12, 4, 24);
-    context.restore();
+    for (const blocker of network.hazards.filter((hazard) =>
+      hazard.type === "moving-blocker")) {
+      const blockerX = blocker.collider.x + blocker.collider.width / 2;
+      const blockerY = blocker.collider.y + blocker.collider.height / 2;
+      context.save();
+      context.translate(blockerX, blockerY);
+      const blockerMetal = context.createLinearGradient(-9, 0, 9, 0);
+      blockerMetal.addColorStop(0, "#222825");
+      blockerMetal.addColorStop(0.5, "#a18a62");
+      blockerMetal.addColorStop(1, "#272d2a");
+      context.fillStyle = blockerMetal;
+      context.strokeStyle = blocker.active ? "#dc6045" : "#84724f";
+      context.lineWidth = 2;
+      context.fillRect(-9, -10, 18, 20);
+      context.strokeRect(-9, -10, 18, 20);
+      context.fillStyle = blocker.active ? "#f56b4c" : "#d4ad65";
+      context.fillRect(-2, -12, 4, 24);
+      context.restore();
+    }
 
-    const barrier = network.hazards.find((hazard) => hazard.type === "rotating-barrier");
-    context.save();
-    context.translate(549, 350);
-    context.rotate(barrier.angle);
-    context.fillStyle = "#252b27";
-    context.strokeStyle = barrier.active ? "#df5f43" : "#ad8d58";
-    context.lineWidth = 2;
-    context.beginPath();
-    context.roundRect(-17, -3, 34, 6, 2);
-    context.fill();
-    context.stroke();
-    context.beginPath();
-    context.arc(0, 0, 6, 0, Math.PI * 2);
-    context.fillStyle = "#d1b479";
-    context.fill();
-    context.restore();
-    context.beginPath();
-    context.arc(549, 350, 3, 0, Math.PI * 2);
-    context.fillStyle = barrier.active ? "#e45f43" : "#91a267";
-    context.fill();
+    for (const barrier of network.hazards.filter((hazard) =>
+      hazard.type === "rotating-barrier")) {
+      context.save();
+      context.translate(barrier.visualPosition.x, barrier.visualPosition.y);
+      context.rotate(barrier.angle);
+      context.fillStyle = "#252b27";
+      context.strokeStyle = barrier.active ? "#df5f43" : "#ad8d58";
+      context.lineWidth = 2;
+      context.beginPath();
+      context.roundRect(-17, -3, 34, 6, 2);
+      context.fill();
+      context.stroke();
+      context.beginPath();
+      context.arc(0, 0, 6, 0, Math.PI * 2);
+      context.fillStyle = "#d1b479";
+      context.fill();
+      context.restore();
+      context.beginPath();
+      context.arc(barrier.visualPosition.x, barrier.visualPosition.y, 3, 0, Math.PI * 2);
+      context.fillStyle = barrier.active ? "#e45f43" : "#91a267";
+      context.fill();
+    }
 
     const leak = network.hazards.find((hazard) => hazard.type === "pressure-leak");
     if (leak.active) {
@@ -3557,7 +3716,13 @@ class Game {
 
   startGame() {
     this.machineNetwork.reset();
-    this.machineNetwork.setHazardsEnabled(this.selectedLevelId !== "foundry");
+    this.machineNetwork.setHazardsEnabled(
+      this.selectedLevelId !== "foundry",
+      this.selectedLevelId,
+    );
+    if (this.selectedLevelId === "switchyard") {
+      this.machineNetwork.configureSwitchyard();
+    }
     this.foundryTutorial.enabled = this.selectedLevelId === "foundry";
     this.foundryTutorial.step = 0;
     this.foundryTutorial.rewindDemonstrated = false;
