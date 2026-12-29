@@ -659,6 +659,201 @@ kbd {
   background: linear-gradient(180deg, rgb(11 13 13 / 79%), transparent);
 }
 
+.pro-hud {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  margin-left: auto;
+  margin-right: 12px;
+}
+
+.pro-hud-card {
+  min-width: 82px;
+  height: 54px;
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  padding: 7px 9px;
+  border: 1px solid rgb(168 155 122 / 32%);
+  background: rgb(17 21 19 / 88%);
+  box-shadow: inset 0 1px rgb(255 255 255 / 4%), 0 5px 14px rgb(0 0 0 / 22%);
+  color: #ddd7c4;
+  font-family: var(--mono);
+}
+
+.pressure-hud-card {
+  min-width: 132px;
+  grid-template-columns: 58px minmax(54px, 1fr);
+  align-items: center;
+  gap: 7px;
+}
+
+.pressure-gauge {
+  --needle-angle: -90deg;
+  position: relative;
+  width: 58px;
+  height: 58px;
+  margin: -10px 0;
+  border: 4px solid #252b27;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 55%, transparent 48%, #8f8062 49% 51%, transparent 52%),
+    conic-gradient(from 225deg, #8caf70 0deg 84deg, #d9b45f 84deg 174deg, #a94b39 174deg 270deg, transparent 270deg);
+  box-shadow: inset 0 0 12px rgb(0 0 0 / 55%), 0 0 8px rgb(0 0 0 / 35%);
+  overflow: hidden;
+}
+
+.gauge-needle {
+  position: absolute;
+  z-index: 2;
+  left: 27px;
+  bottom: 25px;
+  width: 23px;
+  height: 2px;
+  transform-origin: 2px 50%;
+  transform: rotate(var(--needle-angle));
+  background: #efc66f;
+  box-shadow: 0 0 5px rgb(239 198 111 / 75%);
+  transition: transform 180ms linear;
+}
+
+.gauge-center {
+  position: absolute;
+  z-index: 3;
+  left: 23px;
+  top: 23px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #b89a62;
+  border: 2px solid #252b27;
+}
+
+.gauge-scale {
+  position: absolute;
+  z-index: 4;
+  color: #1b1e1b;
+  font-size: 0.36rem;
+  font-weight: 900;
+}
+
+.gauge-scale-low { left: 5px; bottom: 6px; }
+.gauge-scale-mid { left: 24px; top: 2px; }
+.gauge-scale-high { right: 5px; bottom: 6px; }
+
+.pro-hud-value,
+.selected-hud-card,
+.timer-hud-card,
+.warning-hud-card {
+  min-width: 0;
+}
+
+.pro-hud-value {
+  display: grid;
+  gap: 2px;
+}
+
+.pro-hud-value span,
+.pro-hud-label {
+  color: #97998f;
+  font-size: 0.38rem;
+  letter-spacing: 0.08em;
+}
+
+.pro-hud-value strong,
+.hud-large-value,
+.selected-hud-card strong,
+.timer-hud-card strong {
+  color: #e5bf76;
+  font-size: 0.78rem;
+  line-height: 1;
+}
+
+.pro-hud-value small,
+.selected-hud-card small,
+.timer-hud-card small {
+  overflow: hidden;
+  color: #aaa996;
+  font-size: 0.35rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selected-hud-card {
+  width: 118px;
+}
+
+.selected-hud-card strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #ddd7c4;
+  font-size: 0.54rem;
+}
+
+.timer-hud-card {
+  width: 108px;
+}
+
+.hud-energy-bar,
+.puzzle-progress {
+  height: 4px;
+  overflow: hidden;
+  background: #30362f;
+}
+
+.hud-energy-bar span,
+.puzzle-progress span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #9a7040, #e1b45f);
+  transition: width 180ms linear, background 180ms ease;
+}
+
+.warning-hud-card {
+  min-width: 112px;
+  grid-template-columns: 10px minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+}
+
+.warning-hud-card strong {
+  display: block;
+  overflow: hidden;
+  color: #b1cf90;
+  font-size: 0.48rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.warning-beacon {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8da66c;
+  box-shadow: 0 0 8px rgb(141 166 108 / 70%);
+  animation: live-pulse 1.8s ease-in-out infinite;
+}
+
+.warning-hud-card[data-state="warning"],
+.warning-hud-card[data-state="isolated"] {
+  border-color: #a85d42;
+  background: rgb(58 31 24 / 88%);
+  animation: warning-flash 1s steps(2, end) infinite;
+}
+
+.warning-hud-card[data-state="warning"] strong,
+.warning-hud-card[data-state="isolated"] strong {
+  color: #f1a768;
+}
+
+.warning-hud-card[data-state="warning"] .warning-beacon,
+.warning-hud-card[data-state="isolated"] .warning-beacon {
+  background: #d85e43;
+  box-shadow: 0 0 10px rgb(216 94 67 / 85%);
+}
+
 .hud-actions {
   display: flex;
   align-items: center;
@@ -1611,6 +1806,12 @@ kbd {
   50% {
     opacity: 0.5;
     box-shadow: 0 0 3px rgb(219 162 78 / 45%);
+  }
+}
+
+@keyframes warning-flash {
+  50% {
+    filter: brightness(1.18);
   }
 }
 

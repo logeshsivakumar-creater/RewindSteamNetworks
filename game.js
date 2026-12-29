@@ -2662,6 +2662,18 @@ class Game {
     this.victoryScreen = this.getElement("#victory-screen");
     this.victoryOutput = this.getElement("#victory-output");
     this.levelHud = this.getElement("#hud-level");
+    this.hudPressureGauge = this.getElement("#pressure-gauge");
+    this.hudPressure = this.getElement("#hud-pressure");
+    this.hudPressureState = this.getElement("#hud-pressure-state");
+    this.hudRewind = this.getElement("#hud-rewind");
+    this.hudRewindFill = this.getElement("#hud-rewind-fill");
+    this.hudSelected = this.getElement("#hud-selected");
+    this.hudSelectedStatus = this.getElement("#hud-selected-status");
+    this.hudTimer = this.getElement("#hud-timer");
+    this.hudPuzzleFill = this.getElement("#hud-puzzle-fill");
+    this.hudPuzzle = this.getElement("#hud-puzzle");
+    this.hudWarningCard = this.getElement("#hud-warning-card");
+    this.hudWarning = this.getElement("#hud-warning");
     this.levelDescription = this.getElement("#level-description");
     this.levelGuide = this.getElement("#level-guide");
     this.levelGuidePhase = this.getElement("#level-guide-phase");
@@ -2719,6 +2731,7 @@ class Game {
     this.objectHistoryPlaybackTimer = 0;
     this.pendingObjectRewind = null;
     this.hoveredMachineId = null;
+    this.selectedMachineId = null;
     this.environment = new FactoryEnvironment();
     this.sound = new SoundManager(
       this.getElement("#sound-toggle"),
@@ -2902,6 +2915,7 @@ class Game {
       `TURBINE OUTPUT ${Math.round(turbine.powerOutput)} KW · FEED ${Math.round(turbine.inputPressure)} PSI`;
     this.updateResourceDisplay();
     this.updatePressureSafetyDisplay();
+    this.updateProfessionalHud();
   }
 
   getMachineActivationCost(machine) {
@@ -2954,6 +2968,80 @@ class Game {
     this.setResourceFeedback(
       `REWOUND ${Math.ceil(quote.duration)}S · -${quote.cost} ENERGY · ${this.rewindEnergy} LEFT`,
     );
+  }
+
+  updateProfessionalHud() {
+    const environment = this.machineNetwork.getPressureEnvironment();
+    const averagePressure = Math.round(environment.averagePressure);
+    const percent = Math.max(0, Math.min(100, averagePressure));
+    this.hudPressureGauge.style.setProperty(
+      "--needle-angle",
+      `${-135 + percent * 2.7}deg`,
+    );
+    this.hudPressureGauge.setAttribute("aria-valuenow", String(percent));
+    this.hudPressure.textContent = String(averagePressure);
+
+    const report = this.pressureReport;
+    let pressureState = "STABLE";
+    if (report.isolatedMachines.length > 0) {
+      pressureState = "ISOLATED";
+    } else if (report.pressureWarnings.length > 0) {
+      pressureState = "UNSTABLE";
+    }
+    this.hudPressureState.textContent = pressureState;
+
+    const energyPercent = Math.round(
+      this.rewindEnergy / REWIND_ENERGY_CAPACITY * 100,
+    );
+    this.hudRewind.textContent = `${energyPercent}%`;
+    this.hudRewindFill.style.width = `${energyPercent}%`;
+    this.hudRewindFill.style.background =
+      energyPercent < 25
+        ? "linear-gradient(90deg, #9c4b37, #d77250)"
+        : "linear-gradient(90deg, #9a7040, #e1b45f)";
+
+    const selectedId = this.selectedMachineId || this.hoveredMachineId ||
+      this.objectHistoryMachineId;
+    const selected = selectedId
+      ? this.machineNetwork.byId.get(selectedId)
+      : null;
+    if (selected) {
+      this.hudSelected.textContent = selected.name;
+      this.hudSelectedStatus.textContent =
+        `${selected.status} · ${selected.metric}`;
+    } else {
+      this.hudSelected.textContent = "NO OBJECT";
+      this.hudSelectedStatus.textContent = "HOVER OR SELECT A MACHINE";
+    }
+
+    this.hudTimer.textContent = this.formatHistoryTime(this.gameTime);
+    const puzzleProgress = Math.min(
+      1,
+      this.pressureBalanceTimer / PRESSURE_BALANCE_HOLD_SECONDS,
+    );
+    this.hudPuzzleFill.style.width = `${puzzleProgress * 100}%`;
+    this.hudPuzzleFill.style.background = this.pressureBalanceComplete
+      ? "linear-gradient(90deg, #718d62, #b7d58f)"
+      : "linear-gradient(90deg, #a47d3e, #dfb76a)";
+    this.hudPuzzle.textContent =
+      `${Math.floor(this.pressureBalanceTimer)} / ${PRESSURE_BALANCE_HOLD_SECONDS} SEC STABLE`;
+
+    const activeHazards = report.activeHazards.length;
+    let warningState = "nominal";
+    let warningText = "NOMINAL";
+    if (report.isolatedMachines.length > 0) {
+      warningState = "isolated";
+      warningText = `${report.isolatedMachines.length} ISOLATED`;
+    } else if (report.pressureWarnings.length > 0 || activeHazards > 0) {
+      warningState = "warning";
+      warningText = activeHazards > 0
+        ? `${activeHazards} ACTIVE INCIDENT${activeHazards === 1 ? "" : "S"}`
+        : `${report.pressureWarnings.length} PRESSURE WARNING${report.pressureWarnings.length === 1 ? "" : "S"}`;
+    } else if (this.pressureBalanceComplete) {
+      warningText = "BALANCED";
+    }
+    this.hudWarningCard.dataset.state = warningState;
+    this.hudWarning.textContent = warningText;
   }
 
   updatePressureSafetyDisplay() {
@@ -3038,6 +3126,7 @@ class Game {
     this.objectHistoryPlayback = false;
     this.objectHistoryMachineId = null;
     this.pendingObjectRewind = null;
+    this.selectedMachineId = null;
     this.historyPanel.hidden = true;
     this.objectHistoryPanel.hidden = true;
     this.interactionPrompt.hidden = true;
@@ -3059,6 +3148,7 @@ class Game {
     if (!machine) {
       throw new Error(`Unknown machine "${machineId}".`);
     }
+    this.selectedMachineId = machineId;
 
     const turbineStep = FOUNDRY_TUTORIAL_STEPS.findIndex((step) => step.id === "turbine");
     if (this.foundryTutorial.enabled &&
@@ -3172,6 +3262,7 @@ class Game {
       throw new Error(`Unknown machine "${machineId}".`);
     }
     this.objectHistoryMachineId = machineId;
+    this.selectedMachineId = machineId;
     this.objectHistoryCursor = this.machineHistory.getObjectActions(machineId).length;
     this.objectHistoryPlayback = false;
     this.objectHistoryPlaybackTimer = 0;
@@ -3630,6 +3721,7 @@ class Game {
     const point = this.getCanvasPoint(event);
     const machine = this.machineNetwork.hitTest(point.x, point.y);
     if (machine) {
+      this.selectedMachineId = machine.id;
       this.operateMachine(machine.id);
     }
   }

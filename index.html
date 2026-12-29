@@ -97,6 +97,47 @@
 
         <div class="game-hud" id="game-hud" hidden>
           <div class="hud-mission"><span class="hud-overline">ACTIVE OPERATION</span><strong id="hud-level">THE FOUNDRY</strong></div>
+          <div class="pro-hud" aria-label="Live factory diagnostics">
+            <section class="pro-hud-card pressure-hud-card" aria-label="Network pressure">
+              <div class="pressure-gauge" id="pressure-gauge" role="meter" aria-label="Network pressure" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <span class="gauge-needle"></span>
+                <span class="gauge-center"></span>
+                <span class="gauge-scale gauge-scale-low">0</span>
+                <span class="gauge-scale gauge-scale-mid">50</span>
+                <span class="gauge-scale gauge-scale-high">100</span>
+              </div>
+              <div class="pro-hud-value">
+                <span>NETWORK PSI</span>
+                <strong id="hud-pressure">0</strong>
+                <small id="hud-pressure-state">ISOLATED</small>
+              </div>
+            </section>
+            <section class="pro-hud-card">
+              <span class="pro-hud-label">REWIND CELL</span>
+              <strong class="hud-large-value" id="hud-rewind">100%</strong>
+              <div class="hud-energy-bar"><span id="hud-rewind-fill"></span></div>
+            </section>
+            <section class="pro-hud-card selected-hud-card">
+              <span class="pro-hud-label">SELECTED OBJECT</span>
+              <strong id="hud-selected">NO OBJECT</strong>
+              <small id="hud-selected-status">HOVER OR SELECT A MACHINE</small>
+            </section>
+            <section class="pro-hud-card timer-hud-card">
+              <span class="pro-hud-label">OPERATION TIME</span>
+              <strong class="hud-large-value" id="hud-timer">00:00</strong>
+              <div class="puzzle-progress" aria-label="Puzzle progress">
+                <span id="hud-puzzle-fill"></span>
+              </div>
+              <small id="hud-puzzle">0 / 6 SEC STABLE</small>
+            </section>
+            <section class="pro-hud-card warning-hud-card" id="hud-warning-card" data-state="nominal">
+              <span class="warning-beacon" aria-hidden="true"></span>
+              <div>
+                <span class="pro-hud-label">SYSTEM STATUS</span>
+                <strong id="hud-warning">NOMINAL</strong>
+              </div>
+            </section>
+          </div>
           <div class="hud-actions">
             <button class="hud-history" id="open-history" type="button" aria-label="Open machine history">↶ <span>HISTORY</span></button>
             <button class="hud-pause" id="pause-game" type="button" aria-label="Pause game">Ⅱ <span>PAUSE</span></button>
