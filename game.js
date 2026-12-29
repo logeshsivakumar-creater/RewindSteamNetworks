@@ -41,7 +41,7 @@ const LEVELS = Object.freeze({
   },
   boiler: {
     name: "BOILER ROW",
-    description: "Heavy machinery and tighter turns. Keep your movements deliberate.",
+    description: "Moving blockers and pressure leaks now threaten the boiler network. Keep your movements deliberate.",
     playerSpeed: 220,
   },
   switchyard: {
@@ -90,7 +90,7 @@ const FOUNDRY_TUTORIAL_STEPS = Object.freeze([
   {
     id: "pressure-gate",
     title: "Meet the pressure thresholds",
-    instruction: "Stabilize the upstream network before the final start. Keep machines between 30 and 95 PSI; boilers may reach 100 PSI.",
+    instruction: "If downstream pressure is low, open both valves fully. Balance the upstream machines at 30-95 PSI; the boilers and bypass feed may reach 100 PSI.",
   },
   {
     id: "turbine",
@@ -2653,7 +2653,8 @@ class Game {
       const pressureStatus = this.getFoundryUpstreamPressureStatus();
       this.setResourceFeedback(
         `TURBINE LOCKED · UPSTREAM PRESSURE ${pressureStatus.safeCount}/${pressureStatus.total} SAFE · ` +
-        `TARGET ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI`,
+        `TARGET ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI · ` +
+        `BOILER/BYPASS ≤${MAX_STEAM_PRESSURE} PSI`,
       );
       return;
     }
@@ -3464,7 +3465,9 @@ class Game {
       (machine) => machine.id !== "output-turbine" && machine.id !== "pipe-turbine",
     );
     const safeCount = upstreamMachines.filter((machine) => {
-      const upperLimit = machine.kind === "boiler" ? MAX_STEAM_PRESSURE : MAX_SAFE_PRESSURE;
+      const upperLimit = machine.kind === "boiler" || machine.id === "pipe-bypass"
+        ? MAX_STEAM_PRESSURE
+        : MAX_SAFE_PRESSURE;
       return machine.pressure >= MIN_SAFE_PRESSURE && machine.pressure <= upperLimit;
     }).length;
     const topologyReady = report.isolatedMachines.length === 1 &&
@@ -3479,6 +3482,7 @@ class Game {
   renderFoundryTutorialStatus(pressureStatus) {
     const status = `UPSTREAM PRESSURE ${pressureStatus.safeCount}/${pressureStatus.total} SAFE · ` +
       `TARGET ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI · ` +
+      `BOILER/BYPASS ≤${MAX_STEAM_PRESSURE} PSI · ` +
       (pressureStatus.ready ? "TURBINE UNLOCKED" : "TURBINE LOCKED");
     if (this.levelGuideStatus.textContent !== status) {
       this.levelGuideStatus.textContent = status;
