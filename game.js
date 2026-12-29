@@ -360,7 +360,11 @@ class Player extends GameObject {
     }
 
     if (input.wasPressed("Space") && this.isGrounded) {
-      this.jumpVelocity = 350;
+      this.jumpVelocity = this.lastPressureEffect === "high-pressure resistance"
+        ? 320
+        : this.lastPressureEffect === "low-pressure assistance"
+          ? 375
+          : 350;
       this.isGrounded = false;
     }
     if (!this.isGrounded) {
@@ -3981,6 +3985,7 @@ class Game {
       250,
       LEVELS[this.selectedLevelId].playerSpeed,
       this.machineNetwork.colliders,
+      () => this.machineNetwork.getPressureEnvironment(),
     ));
     this.state = GameState.PLAYING;
     this.menu.hidden = true;
