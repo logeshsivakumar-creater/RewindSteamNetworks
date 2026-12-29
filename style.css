@@ -813,6 +813,24 @@ kbd {
   color: #84877f;
 }
 
+.interaction-prompt {
+  position: absolute;
+  z-index: 3;
+  top: 72px;
+  left: 50%;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #806c4b;
+  background: rgb(17 21 19 / 93%);
+  box-shadow: 0 5px 18px rgb(0 0 0 / 38%);
+  color: #f0d39d;
+  font-family: var(--mono);
+  font-size: 0.59rem;
+  letter-spacing: 0.055em;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
 .pause-screen {
   position: absolute;
   z-index: 4;

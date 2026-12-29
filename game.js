@@ -32,15 +32,19 @@ class Input {
     this.pressedKeys = new Set();
 
     window.addEventListener("keydown", (event) => {
+      const focusedControl = event.target instanceof Element &&
+        event.target.closest("button, input, select, textarea, a");
+      if (focusedControl) {
+        return;
+      }
+
       if (!this.keysDown.has(event.code)) {
         this.pressedKeys.add(event.code);
       }
       this.keysDown.add(event.code);
 
-      const focusedControl = event.target instanceof Element &&
-        event.target.closest("button, input, select, textarea, a");
-      if (!focusedControl && (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code) ||
-        event.code === "Space")) {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code) ||
+        event.code === "Space") {
         event.preventDefault();
       }
     });
@@ -211,10 +215,20 @@ class ObjectManager {
 }
 
 class Player extends GameObject {
-  constructor(x, y, speed) {
+  constructor(x, y, speed, collisionShapes) {
     super(x, y);
-    this.radius = 14;
+    this.radius = 12;
     this.speed = speed;
+    this.acceleration = speed * 7;
+    this.friction = 9;
+    this.velocityX = 0;
+    this.velocityY = 0;
+    this.collisionShapes = collisionShapes;
+    this.jumpHeight = 0;
+    this.jumpVelocity = 0;
+    this.isGrounded = true;
+    this.facingAngle = 0;
+    this.animationTime = 0;
   }
 
   update(deltaSeconds, input) {
@@ -227,31 +241,145 @@ class Player extends GameObject {
     if (length > 0) {
       horizontal /= length;
       vertical /= length;
+      this.facingAngle = Math.atan2(vertical, horizontal) + Math.PI / 2;
+      this.animationTime += deltaSeconds * 14;
+    } else {
+      this.animationTime += deltaSeconds * 3;
     }
 
-    this.x += horizontal * this.speed * deltaSeconds;
-    this.y += vertical * this.speed * deltaSeconds;
-    this.x = Math.max(this.radius, Math.min(GAME_WIDTH - this.radius, this.x));
-    this.y = Math.max(this.radius, Math.min(GAME_HEIGHT - this.radius, this.y));
+    if (horizontal === 0) {
+      this.velocityX *= Math.exp(-this.friction * deltaSeconds);
+    } else {
+      this.velocityX += horizontal * this.acceleration * deltaSeconds;
+    }
+    if (vertical === 0) {
+      this.velocityY *= Math.exp(-this.friction * deltaSeconds);
+    } else {
+      this.velocityY += vertical * this.acceleration * deltaSeconds;
+    }
+
+    const speed = Math.hypot(this.velocityX, this.velocityY);
+    if (speed > this.speed) {
+      const speedScale = this.speed / speed;
+      this.velocityX *= speedScale;
+      this.velocityY *= speedScale;
+    }
+
+    if (input.wasPressed("Space") && this.isGrounded) {
+      this.jumpVelocity = 350;
+      this.isGrounded = false;
+    }
+    if (!this.isGrounded) {
+      this.jumpHeight += this.jumpVelocity * deltaSeconds;
+      this.jumpVelocity -= 950 * deltaSeconds;
+      if (this.jumpHeight <= 0) {
+        this.jumpHeight = 0;
+        this.jumpVelocity = 0;
+        this.isGrounded = true;
+      }
+    }
+
+    this.moveWithCollisions(deltaSeconds);
+  }
+
+  moveWithCollisions(deltaSeconds) {
+    const distance = Math.max(Math.abs(this.velocityX), Math.abs(this.velocityY)) * deltaSeconds;
+    const steps = Math.max(1, Math.ceil(distance / 5));
+    const stepSeconds = deltaSeconds / steps;
+
+    for (let step = 0; step < steps; step += 1) {
+      const nextX = this.x + this.velocityX * stepSeconds;
+      if (this.canOccupy(nextX, this.y)) {
+        this.x = nextX;
+      } else {
+        this.velocityX = 0;
+      }
+
+      const nextY = this.y + this.velocityY * stepSeconds;
+      if (this.canOccupy(this.x, nextY)) {
+        this.y = nextY;
+      } else {
+        this.velocityY = 0;
+      }
+    }
+  }
+
+  canOccupy(x, y) {
+    if (x < this.radius || x > GAME_WIDTH - this.radius ||
+      y < this.radius || y > GAME_HEIGHT - this.radius) {
+      return false;
+    }
+
+    for (const shape of this.collisionShapes) {
+      if (shape.jumpable && this.jumpHeight >= shape.jumpClearance) {
+        continue;
+      }
+      if (shape.type === "circle") {
+        const minimumDistance = this.radius + shape.radius;
+        if (Math.hypot(x - shape.x, y - shape.y) < minimumDistance) {
+          return false;
+        }
+        continue;
+      }
+
+      const nearestX = Math.max(shape.x, Math.min(x, shape.x + shape.width));
+      const nearestY = Math.max(shape.y, Math.min(y, shape.y + shape.height));
+      if (Math.hypot(x - nearestX, y - nearestY) < this.radius) {
+        return false;
+      }
+    }
+    return true;
   }
 
   render(context) {
+    const shadowScale = Math.max(0.35, 1 - this.jumpHeight / 100);
+    const stride = Math.hypot(this.velocityX, this.velocityY) > 18
+      ? Math.sin(this.animationTime) * 2
+      : 0;
+    context.save();
+    context.globalAlpha = 0.38 * shadowScale;
+    context.fillStyle = "#050707";
     context.beginPath();
-    context.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-    context.fillStyle = "#e9b05d";
-    context.shadowColor = "#e9b05d";
-    context.shadowBlur = 20;
+    context.ellipse(this.x, this.y + 3, 11 * shadowScale, 5 * shadowScale, 0, 0, Math.PI * 2);
+    context.fill();
+    context.restore();
+
+    context.save();
+    context.translate(this.x, this.y - this.jumpHeight);
+    context.rotate(this.facingAngle);
+    context.fillStyle = "#303832";
+    context.strokeStyle = "#c18d4c";
+    context.lineWidth = 1.5;
+    context.beginPath();
+    context.roundRect(-7, -7, 14, 17, 4);
+    context.fill();
+    context.stroke();
+    context.fillStyle = "#171b19";
+    context.beginPath();
+    context.roundRect(-9, 6 + stride, 6, 5, 2);
+    context.roundRect(3, 6 - stride, 6, 5, 2);
+    context.fill();
+    context.fillStyle = "#d69d4e";
+    context.beginPath();
+    context.arc(0, -8, 6, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = "#f4d28e";
+    context.beginPath();
+    context.arc(0, -9, 2, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = this.isGrounded ? "#a5c477" : "#f2cb78";
+    context.shadowColor = context.fillStyle;
+    context.shadowBlur = 10;
+    context.beginPath();
+    context.arc(0, 2, 2, 0, Math.PI * 2);
     context.fill();
     context.shadowBlur = 0;
-    context.beginPath();
-    context.arc(this.x, this.y, 4, 0, Math.PI * 2);
-    context.fillStyle = "#fff1d2";
-    context.fill();
+    context.restore();
   }
 }
 
 class NetworkMachine {
-  constructor({ id, name, kind, x, y, hitRadius, enabled = true }) {
+  constructor({ id, name, kind, x, y, hitRadius, enabled = true, colliders = [] }) {
     this.id = id;
     this.name = name;
     this.kind = kind;
@@ -259,6 +387,7 @@ class NetworkMachine {
     this.y = y;
     this.hitRadius = hitRadius;
     this.enabled = enabled;
+    this.colliders = colliders;
     this.inputPressure = 0;
     this.outputPressure = 0;
   }
@@ -459,45 +588,67 @@ class MachineNetwork {
     this.machines = [
       new BoilerMachine({
         id: "boiler-west", name: "BOILER A", x: 215, y: 334, hitRadius: 80,
+        colliders: [{ type: "rect", x: 128, y: 229, width: 174, height: 207 }],
       }),
       new BoilerMachine({
         id: "boiler-east", name: "BOILER B", x: 825, y: 334, hitRadius: 82,
+        colliders: [{ type: "rect", x: 730, y: 232, width: 191, height: 204 }],
       }),
       new PressurePipe({
         id: "pipe-intake", name: "INTAKE PIPE", x: 342, y: 394, hitRadius: 16,
+        colliders: [{ type: "rect", x: 302, y: 386, width: 84, height: 16, jumpable: true, jumpClearance: 20 }],
       }),
       new PressureValve({
         id: "valve-west", name: "INTAKE VALVE", x: 386, y: 391, hitRadius: 28,
+        colliders: [{ type: "circle", x: 386, y: 391, radius: 15, jumpable: true, jumpClearance: 21 }],
       }),
       new PressurePipe({
         id: "pipe-drive", name: "DRIVE PIPE", x: 432, y: 380, hitRadius: 14,
+        colliders: [
+          { type: "rect", x: 386, y: 384, width: 56, height: 14, jumpable: true, jumpClearance: 18 },
+          { type: "rect", x: 433, y: 370, width: 14, height: 24, jumpable: true, jumpClearance: 18 },
+          { type: "rect", x: 440, y: 363, width: 56, height: 14, jumpable: true, jumpClearance: 18 },
+        ],
       }),
       new GearTrain({
         id: "gear-train", name: "GEAR TRAIN", x: 496, y: 349, hitRadius: 42,
+        colliders: [
+          { type: "circle", x: 496, y: 349, radius: 43 },
+          { type: "circle", x: 454, y: 390, radius: 23 },
+          { type: "circle", x: 555, y: 391, radius: 20 },
+        ],
       }),
       new PressurePipe({
         id: "pipe-generator", name: "GENERATOR PIPE", x: 549, y: 350, hitRadius: 13,
+        colliders: [{ type: "rect", x: 536, y: 344, width: 29, height: 12, jumpable: true, jumpClearance: 18 }],
       }),
       new SteamGenerator({
         id: "steam-generator", name: "STEAM GEN", x: 605, y: 350, hitRadius: 34,
+        colliders: [{ type: "rect", x: 566, y: 287, width: 77, height: 145 }],
       }),
       new PressurePipe({
         id: "pipe-output", name: "OUTPUT PIPE", x: 651, y: 370, hitRadius: 12,
+        colliders: [{ type: "rect", x: 644, y: 344, width: 17, height: 48, jumpable: true, jumpClearance: 18 }],
       }),
       new PressurePipe({
         id: "pipe-bypass", name: "BYPASS PIPE", x: 741, y: 400, hitRadius: 15,
+        colliders: [{ type: "rect", x: 696, y: 393, width: 38, height: 14, jumpable: true, jumpClearance: 18 }],
       }),
       new PressureValve({
         id: "valve-east", name: "OUTPUT VALVE", x: 696, y: 386, hitRadius: 26,
+        colliders: [{ type: "circle", x: 696, y: 386, radius: 18, jumpable: true, jumpClearance: 21 }],
       }),
       new PressurePipe({
         id: "pipe-turbine", name: "TURBINE PIPE", x: 696, y: 357, hitRadius: 12,
+        colliders: [{ type: "rect", x: 690, y: 340, width: 12, height: 46, jumpable: true, jumpClearance: 18 }],
       }),
       new OutputTurbine({
         id: "output-turbine", name: "TURBINE", x: 682, y: 340, hitRadius: 36,
+        colliders: [{ type: "rect", x: 650, y: 296, width: 72, height: 134 }],
       }),
     ];
     this.byId = new Map(this.machines.map((machine) => [machine.id, machine]));
+    this.colliders = this.machines.flatMap((machine) => machine.colliders);
   }
 
   update(deltaSeconds) {
@@ -520,6 +671,16 @@ class MachineNetwork {
         distance: Math.hypot(x - machine.x, y - machine.y),
       }))
       .filter(({ machine, distance }) => distance <= machine.hitRadius)
+      .sort((left, right) => left.distance - right.distance)[0]?.machine ?? null;
+  }
+
+  getNearbyMachine(x, y) {
+    return this.machines
+      .map((machine) => ({
+        machine,
+        distance: Math.hypot(x - machine.x, y - machine.y),
+      }))
+      .filter(({ machine, distance }) => distance <= machine.hitRadius + 24)
       .sort((left, right) => left.distance - right.distance)[0]?.machine ?? null;
   }
 }
@@ -1294,6 +1455,7 @@ class Game {
     this.machineDock = this.getElement("#machine-dock");
     this.machineControls = this.getElement("#machine-controls");
     this.networkOutput = this.getElement("#network-output");
+    this.interactionPrompt = this.getElement("#interaction-prompt");
     this.machineButtons = new Map();
     this.machineUiTimer = 0;
     this.hoveredMachineId = null;
@@ -1389,6 +1551,7 @@ class Game {
     machine.toggle();
     this.sound.play("select");
     this.refreshMachineControls();
+    this.updateInteractionPrompt();
   }
 
   getCanvasPoint(event) {
@@ -1436,6 +1599,7 @@ class Game {
     if (this.state === GameState.PLAYING) {
       this.machineNetwork.update(deltaSeconds);
       this.objects.update(deltaSeconds, this.input);
+      this.updateInteractionPrompt();
       this.machineUiTimer += deltaSeconds;
       if (this.machineUiTimer >= 0.18) {
         this.machineUiTimer = 0;
@@ -1455,8 +1619,42 @@ class Game {
       this.startGame();
     } else if (this.state === GameState.PLAYING && this.input.wasPressed("Escape")) {
       this.pauseGame();
+    } else if (this.state === GameState.PLAYING &&
+      this.input.wasPressed("KeyE") &&
+      !this.input.isControlFocused()) {
+      this.interactWithNearbyMachine();
     } else if (this.state === GameState.PAUSED && this.input.wasPressed("Escape")) {
       this.resumeGame();
+    }
+  }
+
+  interactWithNearbyMachine() {
+    const player = this.objects.objects.find((object) => object instanceof Player);
+    if (!player) {
+      return;
+    }
+    const machine = this.machineNetwork.getNearbyMachine(player.x, player.y);
+    if (machine) {
+      this.toggleMachine(machine.id);
+    }
+  }
+
+  updateInteractionPrompt() {
+    const player = this.objects.objects.find((object) => object instanceof Player);
+    const machine = player
+      ? this.machineNetwork.getNearbyMachine(player.x, player.y)
+      : null;
+    this.interactionPrompt.hidden = !machine || this.state !== GameState.PLAYING;
+    if (!machine || this.state !== GameState.PLAYING) {
+      return;
+    }
+
+    const action = machine.kind === "valve"
+      ? machine.enabled ? "CLOSE" : "OPEN"
+      : machine.enabled ? "TOGGLE OFF" : "TURN ON";
+    const prompt = `E  /  ${action} ${machine.name}`;
+    if (this.interactionPrompt.textContent !== prompt) {
+      this.interactionPrompt.textContent = prompt;
     }
   }
 
@@ -1481,14 +1679,16 @@ class Game {
     this.objects.clear();
     this.objects.add(new Player(
       GAME_WIDTH / 2,
-      GAME_HEIGHT / 2,
+      250,
       LEVELS[this.selectedLevelId].playerSpeed,
+      this.machineNetwork.colliders,
     ));
     this.state = GameState.PLAYING;
     this.menu.hidden = true;
     this.pauseScreen.hidden = true;
     this.hud.hidden = false;
     this.machineDock.hidden = false;
+    this.interactionPrompt.hidden = true;
     this.machineUiTimer = 0;
     this.levelHud.textContent = LEVELS[this.selectedLevelId].name;
     this.refreshMachineControls();
@@ -1502,6 +1702,7 @@ class Game {
     }
     this.state = GameState.PAUSED;
     this.pauseScreen.hidden = false;
+    this.interactionPrompt.hidden = true;
     this.canvas.style.cursor = "";
     this.refreshMachineControls();
     this.sound.play("pause");
@@ -1527,6 +1728,7 @@ class Game {
     this.menu.hidden = false;
     this.hud.hidden = true;
     this.machineDock.hidden = true;
+    this.interactionPrompt.hidden = true;
     this.pauseScreen.hidden = true;
     this.getElement("#start-game").focus();
   }

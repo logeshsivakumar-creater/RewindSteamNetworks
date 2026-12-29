@@ -24,7 +24,7 @@
           id="game-canvas"
           width="960"
           height="600"
-          aria-label="Game field. Move with arrow keys or WASD, click machinery to operate it, and press Escape to pause."
+          aria-label="Game field. Move with arrow keys or WASD, jump with Space, interact with nearby machinery using E or click it, and press Escape to pause."
           tabindex="0"
         >
           Your browser does not support the HTML5 canvas.
@@ -43,7 +43,7 @@
 
             <div class="field-notes">
               <span class="note-icon" aria-hidden="true">01</span>
-              <p><b>FIELD MANUAL</b><br>Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys.<br>Click machines to route steam. <kbd>ESC</kbd> pauses.</p>
+              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br>Near a machine: <kbd>E</kbd> to interact. Click to operate.</p>
             </div>
           </section>
 
@@ -107,6 +107,8 @@
           </div>
           <div class="machine-controls" id="machine-controls"></div>
         </aside>
+
+        <p class="interaction-prompt" id="interaction-prompt" role="status" aria-live="polite" hidden></p>
 
         <section class="pause-screen" id="pause-screen" aria-label="Game paused" hidden>
           <p class="console-kicker">OPERATION ON HOLD</p>
