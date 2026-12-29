@@ -2,6 +2,15 @@ const GAME_WIDTH = 960;
 const GAME_HEIGHT = 600;
 const MAX_DELTA_SECONDS = 1 / 30;
 const MAX_STEAM_PRESSURE = 100;
+const MIN_VISIBLE_FLOW_RATE = 0.05;
+const PRESSURE_PORTS = Object.freeze({
+  boiler: { input: false, output: true },
+  "pressure-pipe": { input: true, output: true },
+  valve: { input: true, output: true },
+  "gear-train": { input: true, output: true },
+  "steam-generator": { input: true, output: true },
+  "output-turbine": { input: true, output: false },
+});
 
 const GameState = Object.freeze({
   MENU: "menu",
@@ -394,6 +403,8 @@ class NetworkMachine {
     this.leakRate = 0.015;
     this.inputPressure = 0;
     this.outputPressure = 0;
+    this.incomingFlow = 0;
+    this.outgoingFlow = 0;
   }
 
   toggle() {
@@ -492,13 +503,19 @@ class PressureValve extends NetworkMachine {
       return "CLOSED";
     }
     if (this.position === 1) {
-      return "HALF OPEN";
+      return this.isOperating ? "HALF OPEN · FLOWING" : "HALF OPEN · NO FLOW";
     }
-    return this.outputPressure > 6 ? "OPEN · FLOWING" : "OPEN · NO FEED";
+    return this.isOperating ? "OPEN · FLOWING" : "OPEN · NO FLOW";
   }
 
   get metric() {
     return `${Math.round(this.outputPressure)} PSI · ${this.position * 45}°`;
+  }
+
+  get isOperating() {
+    return this.enabled &&
+      (this.incomingFlow > MIN_VISIBLE_FLOW_RATE ||
+        this.outgoingFlow > MIN_VISIBLE_FLOW_RATE);
   }
 }
 
@@ -519,7 +536,20 @@ class PressurePipe extends NetworkMachine {
     if (!this.enabled) {
       return "DISCONNECTED";
     }
-    return this.outputPressure > 6 ? "FLOWING" : "NO FEED";
+    if (this.incomingFlow > MIN_VISIBLE_FLOW_RATE ||
+      this.outgoingFlow > MIN_VISIBLE_FLOW_RATE) {
+      return "FLOWING";
+    }
+    if (this.incomingFlow > 0) {
+      return "PRESSURIZED · BLOCKED";
+    }
+    return this.pressure > 6 ? "PRESSURIZED · IDLE" : "NO FEED";
+  }
+
+  get isOperating() {
+    return this.enabled &&
+      (this.incomingFlow > MIN_VISIBLE_FLOW_RATE ||
+        this.outgoingFlow > MIN_VISIBLE_FLOW_RATE);
   }
 }
 
@@ -709,11 +739,18 @@ class MachineNetwork {
     const incomingPressure = new Map(
       this.machines.map((machine) => [machine.id, { weighted: 0, flow: 0 }]),
     );
+    for (const machine of this.machines) {
+      machine.incomingFlow = 0;
+      machine.outgoingFlow = 0;
+    }
 
     for (const connection of this.connections) {
       const source = this.byId.get(connection.from);
       const target = this.byId.get(connection.to);
       connection.flowRate = 0;
+      if (!this.isConnectionValid(connection, source, target)) {
+        continue;
+      }
       if (!this.isConnectionOpen(source, target)) {
         continue;
       }
@@ -725,43 +762,34 @@ class MachineNetwork {
         }
       }
       const pressureDifference = source.outputPressure - target.pressure;
+      if (pressureDifference <= 0) {
+        continue;
+      }
       const flowRate = pressureDifference * connection.conductance * valveConductance;
       connection.flowRate = flowRate;
-      if (flowRate === 0) {
+      if (flowRate <= 0) {
         continue;
       }
 
-      const receivingMachine = flowRate > 0 ? target : source;
-      const supplyingPressure = flowRate > 0 ? source.outputPressure : target.pressure;
-      const incoming = incomingPressure.get(receivingMachine.id);
-      incoming.weighted += supplyingPressure * Math.abs(flowRate);
-      incoming.flow += Math.abs(flowRate);
-      const transfer = Math.abs(flowRate) * deltaSeconds;
+      source.outgoingFlow += flowRate;
+      target.incomingFlow += flowRate;
+      const incoming = incomingPressure.get(target.id);
+      incoming.weighted += source.outputPressure * flowRate;
+      incoming.flow += flowRate;
+      const transfer = flowRate * deltaSeconds;
       if (transfer === 0) {
         continue;
       }
 
-      if (flowRate > 0) {
-        pressureChanges.set(
-          source.id,
-          pressureChanges.get(source.id) - transfer / source.pressureCapacity,
-        );
-        pressureChanges.set(
-          target.id,
-          pressureChanges.get(target.id) +
-            transfer * connection.efficiency / target.pressureCapacity,
-        );
-      } else {
-        pressureChanges.set(
-          target.id,
-          pressureChanges.get(target.id) - transfer / target.pressureCapacity,
-        );
-        pressureChanges.set(
-          source.id,
-          pressureChanges.get(source.id) +
-            transfer * connection.efficiency / source.pressureCapacity,
-        );
-      }
+      pressureChanges.set(
+        source.id,
+        pressureChanges.get(source.id) - transfer / source.pressureCapacity,
+      );
+      pressureChanges.set(
+        target.id,
+        pressureChanges.get(target.id) +
+          transfer * connection.efficiency / target.pressureCapacity,
+      );
     }
 
     for (const machine of this.machines) {
@@ -776,7 +804,29 @@ class MachineNetwork {
     }
   }
 
+  isConnectionValid(connection, source, target) {
+    const sourcePorts = source && PRESSURE_PORTS[source.kind];
+    const targetPorts = target && PRESSURE_PORTS[target.kind];
+    return Boolean(
+      source &&
+      target &&
+      source !== target &&
+      sourcePorts &&
+      sourcePorts.output &&
+      targetPorts &&
+      targetPorts.input &&
+      Number.isFinite(connection.conductance) &&
+      connection.conductance > 0 &&
+      Number.isFinite(connection.efficiency) &&
+      connection.efficiency > 0 &&
+      connection.efficiency <= 1,
+    );
+  }
+
   isConnectionOpen(source, target) {
+    if (!source || !target) {
+      return false;
+    }
     for (const machine of [source, target]) {
       if (machine.kind === "pressure-pipe" && !machine.enabled) {
         return false;
@@ -1505,7 +1555,7 @@ class FactoryEnvironment {
     context.lineDashOffset = -this.time * 36;
     for (const route of routes) {
       const machine = network.byId.get(route.machine);
-      if (machine.outputPressure < 3) {
+      if (!machine.isOperating) {
         continue;
       }
       context.beginPath();
@@ -1518,6 +1568,19 @@ class FactoryEnvironment {
       context.shadowColor = "#e3a342";
       context.shadowBlur = 8;
       context.stroke();
+      const end = route.points[route.points.length - 1];
+      const previous = route.points[route.points.length - 2];
+      context.save();
+      context.translate(end[0], end[1]);
+      context.rotate(Math.atan2(end[1] - previous[1], end[0] - previous[0]));
+      context.beginPath();
+      context.moveTo(5, 0);
+      context.lineTo(-3, -3);
+      context.lineTo(-3, 3);
+      context.closePath();
+      context.fillStyle = context.strokeStyle;
+      context.fill();
+      context.restore();
     }
     context.restore();
   }
