@@ -2744,6 +2744,19 @@ class Game {
     this.levelGuideInstruction = this.getElement("#level-guide-instruction");
     this.levelGuideStatus = this.getElement("#level-guide-status");
     this.selectedLevelId = "foundry";
+    this.completedLevels = new Set();
+    try {
+      const saved = JSON.parse(localStorage.getItem("rewind-steam-completed") || "[]");
+      if (Array.isArray(saved)) {
+        for (const levelId of saved) {
+          if (LEVELS[levelId]) {
+            this.completedLevels.add(levelId);
+          }
+        }
+      }
+    } catch (error) {
+      console.warn("Could not read completed level progress.", error);
+    }
     this.foundryTutorial = {
       enabled: false,
       step: 0,
@@ -2856,6 +2869,7 @@ class Game {
     document.querySelectorAll(".level-option").forEach((button) => {
       button.addEventListener("click", () => this.selectLevel(button.dataset.level));
     });
+    this.refreshLevelLocks();
   }
 
   getElement(selector) {
@@ -3222,6 +3236,7 @@ class Game {
       `${report.connectedCount}/${report.totalMachines} MACHINES SAFE`;
     this.victoryScreen.hidden = false;
     this.refreshMachineControls();
+    this.markLevelComplete(this.selectedLevelId);
     this.sound.play("victory");
     this.triggerScreenFeedback("NETWORK RESTORED", "success");
     this.triggerCanvasFeedback("success");
@@ -3271,15 +3286,19 @@ class Game {
       machine.toggle();
     }
     this.machineNetwork.update(0);
-    if (machine.kind === "gear-train" ||
-      machine.kind === "steam-generator" ||
-      machine.kind === "output-turbine") {
-      this.sound.play("mechanical");
-    } else if (machine.kind === "valve" || machine.kind === "pressure-pipe") {
-      this.sound.play("steam");
-    }
     const after = this.machineHistory.snapshot(this.machineNetwork, this.gameTime);
-    if (MachineHistory.machineChanged(before, after, machineId)) {
+    const currentMachineState = this.machineHistory.snapshotMachine(machine);
+    const directStateChanged = machine.kind === "valve"
+      ? previousMachineState.valvePosition !== currentMachineState.valvePosition
+      : previousMachineState.activation !== currentMachineState.activation;
+    if (directStateChanged) {
+      if (machine.kind === "gear-train" ||
+        machine.kind === "steam-generator" ||
+        machine.kind === "output-turbine") {
+        this.sound.play("mechanical");
+      } else if (machine.kind === "valve" || machine.kind === "pressure-pipe") {
+        this.sound.play("steam");
+      }
       if (activationCost > 0) {
         this.rewindEnergy -= activationCost;
         this.setResourceFeedback(
@@ -3288,7 +3307,6 @@ class Game {
       } else {
         this.setResourceFeedback("");
       }
-      const currentMachineState = this.machineHistory.snapshotMachine(machine);
       const actionLabel = machine.kind === "valve"
         ? `${previousMachineState.valvePosition * 45}° → ${currentMachineState.valvePosition * 45}°`
         : machine.kind === "pressure-pipe"
@@ -3301,6 +3319,10 @@ class Game {
       );
       this.machineHistory.recordSnapshot(before, `BEFORE · ${machine.name}`);
       this.machineHistory.recordSnapshot(after, `AFTER · ${machine.name}`);
+    } else if (machine.kind === "valve") {
+      this.setResourceFeedback(`${machine.name} IS ALREADY AT ${machine.position * 45}°`);
+    } else {
+      this.setResourceFeedback(`${machine.name} STATE UNCHANGED`);
     }
     this.sound.play("select");
     this.refreshMachineControls();
@@ -4023,10 +4045,68 @@ class Game {
     }
   }
 
+  isLevelUnlocked(levelId) {
+    if (levelId === "foundry") {
+      return true;
+    }
+    if (levelId === "boiler") {
+      return this.completedLevels.has("foundry");
+    }
+    if (levelId === "switchyard") {
+      return this.completedLevels.has("foundry") &&
+        this.completedLevels.has("boiler");
+    }
+    return false;
+  }
+
+  refreshLevelLocks() {
+    document.querySelectorAll(".level-option").forEach((button) => {
+      const levelId = button.dataset.level;
+      const unlocked = this.isLevelUnlocked(levelId);
+      button.disabled = !unlocked;
+      button.classList.toggle("is-locked", !unlocked);
+      button.setAttribute(
+        "aria-label",
+        unlocked
+          ? LEVELS[levelId].name
+          : `${LEVELS[levelId].name} locked`,
+      );
+      const lock = button.querySelector(".level-check");
+      if (lock) {
+        lock.textContent = unlocked ? "✓" : "LOCK";
+      }
+    });
+  }
+
+  markLevelComplete(levelId) {
+    if (!LEVELS[levelId] || this.completedLevels.has(levelId)) {
+      return;
+    }
+    this.completedLevels.add(levelId);
+    try {
+      localStorage.setItem(
+        "rewind-steam-completed",
+        JSON.stringify([...this.completedLevels]),
+      );
+    } catch (error) {
+      console.warn("Could not save completed level progress.", error);
+    }
+    this.refreshLevelLocks();
+  }
+
   selectLevel(levelId) {
     const level = LEVELS[levelId];
     if (!level) {
       throw new Error(`Unknown game level "${levelId}".`);
+    }
+    if (!this.isLevelUnlocked(levelId)) {
+      const required = levelId === "boiler"
+        ? "Complete THE FOUNDRY to unlock BOILER ROW."
+        : "Complete BOILER ROW to unlock THE PRESSURE MAZE.";
+      this.levelDescription.textContent = required;
+      this.triggerScreenFeedback("LEVEL LOCKED", "warning");
+      this.sound.play("warning");
+      return;
     }
 
     this.selectedLevelId = levelId;
@@ -4145,6 +4225,11 @@ class Game {
   }
 
   startGame() {
+    if (!this.isLevelUnlocked(this.selectedLevelId)) {
+      this.returnToMenu();
+      this.triggerScreenFeedback("COMPLETE THE REQUIRED LEVEL FIRST", "warning");
+      return;
+    }
     this.machineNetwork.reset();
     this.machineNetwork.setHazardsEnabled(
       this.selectedLevelId !== "foundry",
@@ -4257,6 +4342,7 @@ class Game {
     this.interactionPrompt.hidden = true;
     this.pauseScreen.hidden = true;
     this.getElement("#start-game").focus();
+    this.refreshLevelLocks();
   }
 
   render() {

@@ -407,6 +407,20 @@ kbd {
   transform: translateX(2px);
 }
 
+.level-option.is-locked,
+.level-option:disabled {
+  cursor: not-allowed;
+  filter: saturate(0.35);
+  opacity: 0.48;
+}
+
+.level-option.is-locked:hover,
+.level-option:disabled:hover {
+  border-color: #42443e;
+  color: #9da097;
+  transform: none;
+}
+
 .level-option:focus-visible,
 .start-button:focus-visible,
 .sound-toggle:focus-visible,
