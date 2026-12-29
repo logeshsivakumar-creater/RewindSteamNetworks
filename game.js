@@ -294,7 +294,7 @@ class ObjectManager {
 }
 
 class Player extends GameObject {
-  constructor(x, y, speed, collisionShapes) {
+  constructor(x, y, speed, collisionShapes, pressureProvider = null) {
     super(x, y);
     this.radius = 12;
     this.speed = speed;
@@ -308,9 +308,24 @@ class Player extends GameObject {
     this.isGrounded = true;
     this.facingAngle = 0;
     this.animationTime = 0;
+    this.pressureProvider = pressureProvider;
+    this.lastPressureEffect = "nominal";
   }
 
   update(deltaSeconds, input) {
+    const pressureEffect = this.pressureProvider ? this.pressureProvider() : null;
+    const pressureDrift = pressureEffect && pressureEffect.maxPressure > 95
+      ? 0.72
+      : pressureEffect && pressureEffect.minPressure < 25
+        ? 1.08
+        : 1;
+    if (pressureEffect) {
+      this.lastPressureEffect = pressureEffect.maxPressure > 95
+        ? "high-pressure resistance"
+        : pressureEffect.minPressure < 25
+          ? "low-pressure assistance"
+          : "nominal";
+    }
     let horizontal = Number(input.isDown("ArrowRight", "KeyD")) -
       Number(input.isDown("ArrowLeft", "KeyA"));
     let vertical = Number(input.isDown("ArrowDown", "KeyS")) -
@@ -329,12 +344,12 @@ class Player extends GameObject {
     if (horizontal === 0) {
       this.velocityX *= Math.exp(-this.friction * deltaSeconds);
     } else {
-      this.velocityX += horizontal * this.acceleration * deltaSeconds;
+      this.velocityX += horizontal * this.acceleration * pressureDrift * deltaSeconds;
     }
     if (vertical === 0) {
       this.velocityY *= Math.exp(-this.friction * deltaSeconds);
     } else {
-      this.velocityY += vertical * this.acceleration * deltaSeconds;
+      this.velocityY += vertical * this.acceleration * pressureDrift * deltaSeconds;
     }
 
     const speed = Math.hypot(this.velocityX, this.velocityY);
@@ -833,6 +848,17 @@ class MachineNetwork {
         period: 38,
         start: 24,
         duration: 2.5,
+        collider: {
+          type: "rect",
+          x: 348,
+          y: 382,
+          width: 12,
+          height: 24,
+          jumpable: true,
+          jumpClearance: 24,
+          active: false,
+          obstacleType: "pipe-obstruction",
+        },
         active: false,
       },
     ];
@@ -982,8 +1008,12 @@ class MachineNetwork {
     this.colliders = [
       ...this.machines.flatMap((machine) => machine.colliders),
       ...this.hazards
-        .filter((hazard) => hazard.type === "moving-blocker")
+        .filter((hazard) => hazard.collider)
         .map((hazard) => hazard.collider),
+      { type: "rect", x: 0, y: 435, width: 960, height: 14,
+        jumpable: true, jumpClearance: 24, obstacleType: "platform" },
+      { type: "rect", x: 112, y: 516, width: 736, height: 14,
+        jumpable: true, jumpClearance: 24, obstacleType: "platform" },
     ];
     this.hazardTime = 0;
     this.updateHazards(0);
@@ -1020,8 +1050,12 @@ class MachineNetwork {
     this.colliders = [
       ...this.machines.flatMap((machine) => machine.colliders),
       ...this.hazards
-        .filter((hazard) => hazard.type === "moving-blocker")
+        .filter((hazard) => hazard.collider)
         .map((hazard) => hazard.collider),
+      { type: "rect", x: 0, y: 435, width: 960, height: 14,
+        jumpable: true, jumpClearance: 24, obstacleType: "platform" },
+      { type: "rect", x: 112, y: 516, width: 736, height: 14,
+        jumpable: true, jumpClearance: 24, obstacleType: "platform" },
     ];
     this.configureConnections([
       ...this.baseConnections,
@@ -1223,6 +1257,9 @@ class MachineNetwork {
       } else {
         const phase = this.hazardTime % hazard.period;
         hazard.active = phase >= hazard.start && phase < hazard.start + hazard.duration;
+        if (hazard.collider) {
+          hazard.collider.active = hazard.active;
+        }
       }
 
       if (!hazard.active) {
@@ -1345,6 +1382,21 @@ class MachineNetwork {
       }
     }
     return true;
+  }
+
+  getPressureEnvironment() {
+    const pressures = this.machines
+      .filter((machine) => machine.pressureCondition !== "isolated")
+      .map((machine) => machine.pressure);
+    if (pressures.length === 0) {
+      return { minPressure: 0, maxPressure: 0, averagePressure: 0 };
+    }
+    return {
+      minPressure: Math.min(...pressures),
+      maxPressure: Math.max(...pressures),
+      averagePressure: pressures.reduce((total, pressure) => total + pressure, 0) /
+        pressures.length,
+    };
   }
 
   getPressureSafetyReport() {
