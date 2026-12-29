@@ -198,24 +198,60 @@ class SoundManager {
 
     try {
       this.context ??= new AudioContextClass();
-      const frequencies = { select: 520, start: 660, pause: 390 };
-      const frequency = frequencies[cue] ?? frequencies.select;
-      const duration = cue === "start" ? 0.18 : 0.1;
+      const profiles = {
+        select: { frequency: 520, duration: 0.1, type: "triangle" },
+        start: { frequency: 660, duration: 0.18, type: "triangle" },
+        pause: { frequency: 390, duration: 0.12, type: "square" },
+        rewind: { frequency: 280, duration: 0.46, type: "sine" },
+        mechanical: { frequency: 115, duration: 0.24, type: "sawtooth" },
+        steam: { frequency: 860, duration: 0.32, type: "sawtooth" },
+        warning: { frequency: 180, duration: 0.28, type: "square" },
+        victory: { frequency: 740, duration: 0.6, type: "triangle" },
+      };
+      const profile = profiles[cue] || profiles.select;
       const scheduleTone = () => {
+        const startTime = this.context.currentTime;
         const oscillator = this.context.createOscillator();
         const gain = this.context.createGain();
-        const startTime = this.context.currentTime;
-
-        oscillator.type = "triangle";
-        oscillator.frequency.setValueAtTime(frequency, startTime);
-        oscillator.frequency.exponentialRampToValueAtTime(frequency * 0.72, startTime + duration);
+        oscillator.type = profile.type;
+        oscillator.frequency.setValueAtTime(profile.frequency, startTime);
+        oscillator.frequency.exponentialRampToValueAtTime(
+          cue === "rewind" ? 920 : profile.frequency * (cue === "steam" ? 0.55 : 0.72),
+          startTime + profile.duration,
+        );
         gain.gain.setValueAtTime(0.0001, startTime);
-        gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, this.volume * 0.08), startTime + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+        gain.gain.exponentialRampToValueAtTime(
+          Math.max(0.0001, this.volume * (cue === "warning" ? 0.065 : 0.055)),
+          startTime + 0.012,
+        );
+        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + profile.duration);
         oscillator.connect(gain);
         gain.connect(this.context.destination);
         oscillator.start(startTime);
-        oscillator.stop(startTime + duration);
+        oscillator.stop(startTime + profile.duration);
+
+        if (cue === "rewind" || cue === "steam" || cue === "warning") {
+          const noiseLength = Math.floor(this.context.sampleRate * profile.duration);
+          const noiseBuffer = this.context.createBuffer(1, noiseLength, this.context.sampleRate);
+          const samples = noiseBuffer.getChannelData(0);
+          for (let index = 0; index < noiseLength; index += 1) {
+            const envelope = 1 - index / noiseLength;
+            samples[index] = (Math.random() * 2 - 1) * envelope *
+              (cue === "steam" ? 0.38 : 0.16);
+          }
+          const noise = this.context.createBufferSource();
+          const noiseGain = this.context.createGain();
+          const filter = this.context.createBiquadFilter();
+          filter.type = cue === "steam" ? "highpass" : "lowpass";
+          filter.frequency.value = cue === "steam" ? 1800 : 520;
+          noiseGain.gain.value = this.volume * (cue === "warning" ? 0.04 : 0.09);
+          noise.buffer = noiseBuffer;
+          noise.connect(filter);
+          filter.connect(noiseGain);
+          noiseGain.connect(this.context.destination);
+          noise.start(startTime);
+          noise.stop(startTime + profile.duration);
+        }
       };
 
       if (this.context.state === "suspended") {
@@ -2259,7 +2295,7 @@ class FactoryEnvironment {
       context.strokeStyle = `rgba(238, 178, 89, ${Math.min(0.9, machine.outputPressure / 110)})`;
       context.lineWidth = 3;
       context.shadowColor = "#e3a342";
-      context.shadowBlur = 8;
+      context.shadowBlur = 8 + Math.min(18, machine.outputPressure * 0.12);
       context.stroke();
       const end = route.points[route.points.length - 1];
       const previous = route.points[route.points.length - 2];
@@ -2371,6 +2407,31 @@ class FactoryEnvironment {
       context.strokeRect(-5, -12, 10, 24);
       context.fillStyle = "#efa057";
       context.fillRect(-3, -3, 6, 6);
+      context.restore();
+    }
+
+    for (const incident of network.incidents.filter((item) =>
+      item.active && (item.type === "pressure-leak" || item.type === "pressure-spike"))) {
+      const source = network.byId.get(incident.machineId);
+      if (!source) {
+        continue;
+      }
+      context.save();
+      for (let index = 0; index < 8; index += 1) {
+        const phase = (this.time * 1.25 + index * 0.137) % 1;
+        const drift = incident.type === "pressure-spike" ? 18 : 9;
+        const x = source.x + Math.sin(this.time * 5 + index) * drift * phase;
+        const y = source.y - phase * 34;
+        context.globalAlpha = (1 - phase) * 0.72;
+        context.fillStyle = incident.type === "pressure-spike"
+          ? "#f3bd62"
+          : "#ede7d4";
+        context.shadowColor = context.fillStyle;
+        context.shadowBlur = 8;
+        context.beginPath();
+        context.arc(x, y, 1.4 + phase * 2.4, 0, Math.PI * 2);
+        context.fill();
+      }
       context.restore();
     }
   }
@@ -2662,6 +2723,8 @@ class Game {
     this.victoryScreen = this.getElement("#victory-screen");
     this.victoryOutput = this.getElement("#victory-output");
     this.levelHud = this.getElement("#hud-level");
+    this.screenFeedback = this.getElement("#screen-feedback");
+    this.screenFeedbackLabel = this.getElement("#screen-feedback-label");
     this.hudPressureGauge = this.getElement("#pressure-gauge");
     this.hudPressure = this.getElement("#hud-pressure");
     this.hudPressureState = this.getElement("#hud-pressure-state");
@@ -2732,6 +2795,7 @@ class Game {
     this.pendingObjectRewind = null;
     this.hoveredMachineId = null;
     this.selectedMachineId = null;
+    this.lastWarningSignature = "";
     this.environment = new FactoryEnvironment();
     this.sound = new SoundManager(
       this.getElement("#sound-toggle"),
@@ -2952,6 +3016,27 @@ class Game {
     this.resourceFeedback.hidden = message.length === 0;
   }
 
+  triggerScreenFeedback(message, kind = "warning") {
+    this.screenFeedbackLabel.textContent = message;
+    this.screenFeedback.dataset.kind = kind;
+    this.screenFeedback.hidden = false;
+    this.screenFeedback.style.animation = "none";
+    void this.screenFeedback.offsetWidth;
+    this.screenFeedback.style.animation =
+      "screen-feedback-in 1.8s ease both";
+    window.setTimeout(() => {
+      this.screenFeedback.hidden = true;
+    }, 1800);
+  }
+
+  triggerCanvasFeedback(kind) {
+    const className = kind === "rewind" ? "rewind-flash" : "screen-flash";
+    this.canvas.classList.remove(className);
+    void this.canvas.offsetWidth;
+    this.canvas.classList.add(className);
+    window.setTimeout(() => this.canvas.classList.remove(className), 700);
+  }
+
   getRewindBlockReason(quote) {
     if (!quote.withinDuration) {
       return `REWIND LIMIT: ${Math.ceil(quote.duration)}S BACK EXCEEDS THE ${MAX_REWIND_DURATION_SECONDS}S CAP`;
@@ -3137,6 +3222,9 @@ class Game {
       `${report.connectedCount}/${report.totalMachines} MACHINES SAFE`;
     this.victoryScreen.hidden = false;
     this.refreshMachineControls();
+    this.sound.play("victory");
+    this.triggerScreenFeedback("NETWORK RESTORED", "success");
+    this.triggerCanvasFeedback("success");
     this.getElement("#victory-replay").focus();
   }
 
@@ -3183,6 +3271,13 @@ class Game {
       machine.toggle();
     }
     this.machineNetwork.update(0);
+    if (machine.kind === "gear-train" ||
+      machine.kind === "steam-generator" ||
+      machine.kind === "output-turbine") {
+      this.sound.play("mechanical");
+    } else if (machine.kind === "valve" || machine.kind === "pressure-pipe") {
+      this.sound.play("steam");
+    }
     const after = this.machineHistory.snapshot(this.machineNetwork, this.gameTime);
     if (MachineHistory.machineChanged(before, after, machineId)) {
       if (activationCost > 0) {
@@ -3558,7 +3653,9 @@ class Game {
     this.objectHistoryPlayback = false;
     this.pendingObjectRewind = null;
     this.objectHistoryCursor = result.remaining;
-    this.sound.play("select");
+    this.sound.play("rewind");
+    this.triggerScreenFeedback(`REWIND · ${machine.name}`, "rewind");
+    this.triggerCanvasFeedback("rewind");
     this.refreshMachineControls();
     this.renderObjectHistory();
     this.objectHistoryFeedback.dataset.mode = "rewound";
@@ -3780,6 +3877,25 @@ class Game {
       this.historyTimer += deltaSeconds;
       this.machineNetwork.update(deltaSeconds);
       this.updatePressurePuzzle(deltaSeconds);
+      const warningSignature = [
+        ...this.pressureReport.pressureWarnings.map((machine) => machine.id),
+        ...this.pressureReport.activeHazards.map((hazard) => hazard.id),
+      ].sort().join("|");
+      if (warningSignature &&
+        warningSignature !== this.lastWarningSignature) {
+        this.lastWarningSignature = warningSignature;
+        this.sound.play("warning");
+        const warningCount = this.pressureReport.activeHazards.length;
+        this.triggerScreenFeedback(
+          warningCount > 0
+            ? `${warningCount} ACTIVE INCIDENT${warningCount === 1 ? "" : "S"}`
+            : "PRESSURE WARNING",
+          "warning",
+        );
+        this.triggerCanvasFeedback("warning");
+      } else if (!warningSignature) {
+        this.lastWarningSignature = "";
+      }
       this.updateFoundryTutorial();
       if (this.objectHistoryOpen) {
         this.advanceObjectHistoryPlayback(deltaSeconds);
