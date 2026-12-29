@@ -1,11 +1,29 @@
 const GAME_WIDTH = 960;
-const GAME_HEIGHT = 540;
+const GAME_HEIGHT = 600;
 const MAX_DELTA_SECONDS = 1 / 30;
 
 const GameState = Object.freeze({
   MENU: "menu",
   PLAYING: "playing",
   PAUSED: "paused",
+});
+
+const LEVELS = Object.freeze({
+  foundry: {
+    name: "THE FOUNDRY",
+    description: "A quiet start. Learn the controls and trace the first pressure line.",
+    playerSpeed: 260,
+  },
+  boiler: {
+    name: "BOILER ROW",
+    description: "Heavy machinery and tighter turns. Keep your movements deliberate.",
+    playerSpeed: 220,
+  },
+  switchyard: {
+    name: "THE SWITCHYARD",
+    description: "A sprawling network. Move fast and keep your bearings.",
+    playerSpeed: 310,
+  },
 });
 
 class Input {
@@ -19,7 +37,10 @@ class Input {
       }
       this.keysDown.add(event.code);
 
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) {
+      const focusedControl = event.target instanceof Element &&
+        event.target.closest("button, input, select, textarea, a");
+      if (!focusedControl && (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code) ||
+        event.code === "Space")) {
         event.preventDefault();
       }
     });
@@ -44,8 +65,92 @@ class Input {
     return codes.some((code) => this.pressedKeys.has(code));
   }
 
+  isControlFocused() {
+    return document.activeElement instanceof HTMLElement &&
+      document.activeElement.matches("button, input, select, textarea, a");
+  }
+
   endFrame() {
     this.pressedKeys.clear();
+  }
+}
+
+class SoundManager {
+  constructor(toggle, slider, output, status) {
+    this.toggle = toggle;
+    this.slider = slider;
+    this.output = output;
+    this.status = status;
+    this.context = null;
+    this.enabled = true;
+    this.volume = Number(slider.value) / 100;
+
+    this.toggle.addEventListener("click", () => {
+      this.enabled = !this.enabled;
+      this.toggle.setAttribute("aria-pressed", String(this.enabled));
+      this.toggle.querySelector(".sound-toggle-label").textContent =
+        this.enabled ? "SOUND ON" : "SOUND OFF";
+      if (this.enabled) {
+        this.play("select");
+      }
+    });
+
+    this.slider.addEventListener("input", () => {
+      this.volume = Number(this.slider.value) / 100;
+      this.output.value = `${this.slider.value}%`;
+      this.output.textContent = `${this.slider.value}%`;
+    });
+  }
+
+  play(cue) {
+    if (!this.enabled || this.volume === 0) {
+      return;
+    }
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) {
+      this.reportUnavailable();
+      return;
+    }
+
+    try {
+      this.context ??= new AudioContextClass();
+      const frequencies = { select: 520, start: 660, pause: 390 };
+      const frequency = frequencies[cue] ?? frequencies.select;
+      const duration = cue === "start" ? 0.18 : 0.1;
+      const scheduleTone = () => {
+        const oscillator = this.context.createOscillator();
+        const gain = this.context.createGain();
+        const startTime = this.context.currentTime;
+
+        oscillator.type = "triangle";
+        oscillator.frequency.setValueAtTime(frequency, startTime);
+        oscillator.frequency.exponentialRampToValueAtTime(frequency * 0.72, startTime + duration);
+        gain.gain.setValueAtTime(0.0001, startTime);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, this.volume * 0.08), startTime + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+        oscillator.connect(gain);
+        gain.connect(this.context.destination);
+        oscillator.start(startTime);
+        oscillator.stop(startTime + duration);
+      };
+
+      if (this.context.state === "suspended") {
+        this.context.resume().then(scheduleTone).catch((error) => {
+          console.error("Could not resume the game audio context.", error);
+          this.reportUnavailable();
+        });
+      } else {
+        scheduleTone();
+      }
+    } catch (error) {
+      console.error("Could not initialize game audio.", error);
+      this.reportUnavailable();
+    }
+  }
+
+  reportUnavailable() {
+    this.status.textContent = "Audio could not start. Check your browser audio settings.";
   }
 }
 
@@ -106,10 +211,10 @@ class ObjectManager {
 }
 
 class Player extends GameObject {
-  constructor(x, y) {
+  constructor(x, y, speed) {
     super(x, y);
-    this.radius = 18;
-    this.speed = 260;
+    this.radius = 14;
+    this.speed = speed;
   }
 
   update(deltaSeconds, input) {
@@ -133,11 +238,15 @@ class Player extends GameObject {
   render(context) {
     context.beginPath();
     context.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-    context.fillStyle = "#8bd5ff";
-    context.shadowColor = "#8bd5ff";
-    context.shadowBlur = 18;
+    context.fillStyle = "#e9b05d";
+    context.shadowColor = "#e9b05d";
+    context.shadowBlur = 20;
     context.fill();
     context.shadowBlur = 0;
+    context.beginPath();
+    context.arc(this.x, this.y, 4, 0, Math.PI * 2);
+    context.fillStyle = "#fff1d2";
+    context.fill();
   }
 }
 
@@ -149,17 +258,48 @@ class Game {
       throw new Error("Unable to initialize the 2D canvas context.");
     }
 
+    this.menu = this.getElement("#main-menu");
+    this.hud = this.getElement("#game-hud");
+    this.pauseScreen = this.getElement("#pause-screen");
+    this.levelHud = this.getElement("#hud-level");
+    this.levelDescription = this.getElement("#level-description");
+    this.selectedLevelId = "foundry";
     this.input = new Input(canvas);
     this.objects = new ObjectManager();
+    this.sound = new SoundManager(
+      this.getElement("#sound-toggle"),
+      this.getElement("#volume-control"),
+      this.getElement("#volume-value"),
+      this.getElement("#audio-status"),
+    );
     this.state = GameState.MENU;
     this.lastFrameTime = 0;
-    this.animationFrameId = null;
-    this.handlePointerDown = this.handlePointerDown.bind(this);
-    this.canvas.addEventListener("pointerdown", this.handlePointerDown);
+
+    this.getElement("#start-game").addEventListener("click", () => this.startGame());
+    this.getElement("#pause-game").addEventListener("click", () => this.pauseGame());
+    this.getElement("#resume-game").addEventListener("click", () => this.resumeGame());
+    this.getElement("#return-to-menu").addEventListener("click", () => this.returnToMenu());
+    this.canvas.addEventListener("pointerdown", () => {
+      if (this.state === GameState.PLAYING) {
+        this.canvas.focus();
+      }
+    });
+
+    document.querySelectorAll(".level-option").forEach((button) => {
+      button.addEventListener("click", () => this.selectLevel(button.dataset.level));
+    });
+  }
+
+  getElement(selector) {
+    const element = document.querySelector(selector);
+    if (!(element instanceof HTMLElement)) {
+      throw new Error(`Required game UI element "${selector}" was not found.`);
+    }
+    return element;
   }
 
   start() {
-    this.animationFrameId = requestAnimationFrame((time) => this.frame(time));
+    requestAnimationFrame((time) => this.frame(time));
   }
 
   frame(time) {
@@ -175,61 +315,178 @@ class Game {
     this.render();
     this.input.endFrame();
 
-    this.animationFrameId = requestAnimationFrame((nextTime) => this.frame(nextTime));
+    requestAnimationFrame((nextTime) => this.frame(nextTime));
   }
 
   handleStateInput() {
-    if (this.state === GameState.MENU && this.input.wasPressed("Enter", "Space")) {
+    if (this.state === GameState.MENU &&
+      this.input.wasPressed("Enter", "Space") &&
+      !this.input.isControlFocused()) {
       this.startGame();
     } else if (this.state === GameState.PLAYING && this.input.wasPressed("Escape")) {
-      this.state = GameState.PAUSED;
-    } else if (this.state === GameState.PAUSED && this.input.wasPressed("Escape", "Enter", "Space")) {
-      this.state = GameState.PLAYING;
+      this.pauseGame();
+    } else if (this.state === GameState.PAUSED && this.input.wasPressed("Escape")) {
+      this.resumeGame();
     }
   }
 
-  handlePointerDown() {
-    if (this.state === GameState.MENU) {
-      this.startGame();
-    } else if (this.state === GameState.PAUSED) {
-      this.state = GameState.PLAYING;
+  selectLevel(levelId) {
+    const level = LEVELS[levelId];
+    if (!level) {
+      throw new Error(`Unknown game level "${levelId}".`);
     }
+
+    this.selectedLevelId = levelId;
+    this.levelDescription.textContent = level.description;
+    document.querySelectorAll(".level-option").forEach((button) => {
+      const isSelected = button.dataset.level === levelId;
+      button.classList.toggle("is-selected", isSelected);
+      button.setAttribute("aria-pressed", String(isSelected));
+    });
+    this.sound.play("select");
   }
 
   startGame() {
     this.objects.clear();
-    this.objects.add(new Player(GAME_WIDTH / 2, GAME_HEIGHT / 2));
+    this.objects.add(new Player(
+      GAME_WIDTH / 2,
+      GAME_HEIGHT / 2,
+      LEVELS[this.selectedLevelId].playerSpeed,
+    ));
     this.state = GameState.PLAYING;
+    this.menu.hidden = true;
+    this.pauseScreen.hidden = true;
+    this.hud.hidden = false;
+    this.levelHud.textContent = LEVELS[this.selectedLevelId].name;
+    this.sound.play("start");
+    this.canvas.focus();
+  }
+
+  pauseGame() {
+    if (this.state !== GameState.PLAYING) {
+      return;
+    }
+    this.state = GameState.PAUSED;
+    this.pauseScreen.hidden = false;
+    this.sound.play("pause");
+    this.getElement("#resume-game").focus();
+  }
+
+  resumeGame() {
+    if (this.state !== GameState.PAUSED) {
+      return;
+    }
+    this.state = GameState.PLAYING;
+    this.pauseScreen.hidden = true;
+    this.sound.play("select");
+    this.canvas.focus();
+  }
+
+  returnToMenu() {
+    this.state = GameState.MENU;
+    this.objects.clear();
+    this.menu.hidden = false;
+    this.hud.hidden = true;
+    this.pauseScreen.hidden = true;
+    this.getElement("#start-game").focus();
   }
 
   render() {
     const context = this.context;
-    context.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-    context.fillStyle = "#151d2a";
-    context.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    this.renderEnvironment(context);
 
-    if (this.state === GameState.PLAYING) {
+    if (this.state === GameState.PLAYING || this.state === GameState.PAUSED) {
       this.objects.render(context);
-    } else {
-      this.renderOverlay();
     }
   }
 
-  renderOverlay() {
-    const context = this.context;
-    const title = this.state === GameState.PAUSED ? "Paused" : "Ready?";
-    const instruction = this.state === GameState.PAUSED
-      ? "Press Escape or click to continue"
-      : "Press Enter or click to start";
+  renderEnvironment(context) {
+    const wall = context.createLinearGradient(0, 0, 0, GAME_HEIGHT);
+    wall.addColorStop(0, "#272a27");
+    wall.addColorStop(0.68, "#1c201e");
+    wall.addColorStop(1, "#111514");
+    context.fillStyle = wall;
+    context.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillStyle = "#eef2f8";
-    context.font = "600 38px system-ui, sans-serif";
-    context.fillText(title, GAME_WIDTH / 2, GAME_HEIGHT / 2 - 18);
-    context.fillStyle = "#aab6c8";
-    context.font = "18px system-ui, sans-serif";
-    context.fillText(instruction, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 28);
+    context.fillStyle = "rgb(197 156 87 / 4%)";
+    context.fillRect(0, 410, GAME_WIDTH, 190);
+
+    context.strokeStyle = "rgb(207 194 160 / 7%)";
+    context.lineWidth = 1;
+    for (let x = 0; x < GAME_WIDTH; x += 48) {
+      context.beginPath();
+      context.moveTo(x, 0);
+      context.lineTo(x, GAME_HEIGHT);
+      context.stroke();
+    }
+    for (let y = 0; y < GAME_HEIGHT; y += 48) {
+      context.beginPath();
+      context.moveTo(0, y);
+      context.lineTo(GAME_WIDTH, y);
+      context.stroke();
+    }
+
+    this.drawPipe(context, 92, 0, 92, 385, 20);
+    this.drawPipe(context, 92, 385, 350, 385, 20);
+    this.drawPipe(context, 786, 0, 786, 433, 24);
+    this.drawPipe(context, 786, 433, 960, 433, 24);
+    this.drawPipe(context, 580, 84, 786, 84, 12);
+
+    context.fillStyle = "#343834";
+    context.fillRect(0, 438, GAME_WIDTH, 10);
+    context.fillStyle = "#111413";
+    context.fillRect(0, 448, GAME_WIDTH, 152);
+    context.strokeStyle = "rgb(215 174 103 / 18%)";
+    context.beginPath();
+    context.moveTo(0, 449);
+    context.lineTo(GAME_WIDTH, 449);
+    context.stroke();
+    for (let x = 24; x < GAME_WIDTH; x += 72) {
+      context.fillStyle = "rgb(183 165 122 / 13%)";
+      context.fillRect(x, 474, 34, 2);
+    }
+
+    context.fillStyle = "rgb(228 179 98 / 72%)";
+    context.beginPath();
+    context.arc(92, 212, 4, 0, Math.PI * 2);
+    context.arc(786, 252, 4, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  drawPipe(context, x1, y1, x2, y2, width) {
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.strokeStyle = "#111413";
+    context.lineWidth = width + 9;
+    context.beginPath();
+    context.moveTo(x1, y1);
+    context.lineTo(x2, y2);
+    context.stroke();
+
+    const metal = context.createLinearGradient(
+      Math.min(x1, x2) - width,
+      Math.min(y1, y2),
+      Math.max(x1, x2) + width,
+      Math.max(y1, y2),
+    );
+    metal.addColorStop(0, "#5e625c");
+    metal.addColorStop(0.26, "#303531");
+    metal.addColorStop(0.55, "#77786e");
+    metal.addColorStop(0.76, "#343936");
+    metal.addColorStop(1, "#53574f");
+    context.strokeStyle = metal;
+    context.lineWidth = width;
+    context.beginPath();
+    context.moveTo(x1, y1);
+    context.lineTo(x2, y2);
+    context.stroke();
+
+    context.strokeStyle = "rgb(235 221 190 / 17%)";
+    context.lineWidth = Math.max(1, width * 0.12);
+    context.beginPath();
+    context.moveTo(x1 - width * 0.16, y1);
+    context.lineTo(x2 - width * 0.16, y2);
+    context.stroke();
   }
 }
 

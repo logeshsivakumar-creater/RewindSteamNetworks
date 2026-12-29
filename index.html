@@ -3,31 +3,120 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#10151f">
-    <title>Canvas Game</title>
+    <meta name="theme-color" content="#111313">
+    <meta name="description" content="Enter the Rewind Steam Network and restore the pressure.">
+    <title>Rewind Steam Network</title>
     <link rel="stylesheet" href="style.css">
     <script type="module" src="game.js"></script>
   </head>
   <body>
     <main class="game-shell">
-      <header class="game-header">
-        <p class="eyebrow">HTML5 CANVAS STARTER</p>
-        <h1>Canvas Game</h1>
+      <header class="masthead">
+        <a class="brand" href="#" aria-label="Rewind Steam Network home">
+          <span class="brand-mark" aria-hidden="true">R</span>
+          <span class="brand-name">REWIND <b>STEAM NETWORK</b></span>
+        </a>
+        <div class="system-status"><span class="status-light"></span> SYSTEM ONLINE</div>
       </header>
 
-      <section class="game-frame" aria-label="Game area">
+      <section class="game-frame" aria-label="Rewind Steam Network game">
         <canvas
           id="game-canvas"
           width="960"
-          height="540"
-          aria-label="Game canvas. Press Enter or click to start, use arrow keys or WASD to move, and press Escape to pause."
+          height="600"
+          aria-label="Game field. Move with arrow keys or WASD, and press Escape to pause."
           tabindex="0"
         >
           Your browser does not support the HTML5 canvas.
         </canvas>
+
+        <div class="steam steam-one" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="steam steam-two" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="stage-vignette" aria-hidden="true"></div>
+
+        <div class="menu-layout" id="main-menu">
+          <section class="mission-intro" aria-labelledby="game-title">
+            <p class="eyebrow"><span class="eyebrow-line"></span> INDUSTRIAL RESTORATION UNIT · 07</p>
+            <h1 id="game-title">REWIND<br><span>STEAM</span><br>NETWORK</h1>
+            <p class="mission-tagline">THE GRID HAS GONE COLD.<br><strong>BRING IT BACK TO LIFE.</strong></p>
+            <p class="mission-copy">A chain of forgotten machines. One last engineer.<br>Find the fault and get the pressure flowing again.</p>
+
+            <div class="field-notes">
+              <span class="note-icon" aria-hidden="true">01</span>
+              <p><b>FIELD MANUAL</b><br>Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys.<br>Press <kbd>ESC</kbd> to pause operations.</p>
+            </div>
+          </section>
+
+          <aside class="control-console" aria-label="Mission control">
+            <div class="console-heading">
+              <div>
+                <p class="console-kicker">OPERATOR CONSOLE</p>
+                <h2>MISSION SELECT</h2>
+              </div>
+              <span class="console-number">RSN / 01</span>
+            </div>
+
+            <div class="level-picker">
+              <p class="control-label" id="level-label">SELECT YOUR ROUTE <span>01 — 03</span></p>
+              <div class="level-options" role="group" aria-labelledby="level-label">
+                <button class="level-option is-selected" type="button" data-level="foundry" aria-pressed="true">
+                  <span class="level-index">01</span><span class="level-name">THE FOUNDRY</span><span class="level-check" aria-hidden="true">✓</span>
+                </button>
+                <button class="level-option" type="button" data-level="boiler" aria-pressed="false">
+                  <span class="level-index">02</span><span class="level-name">BOILER ROW</span><span class="level-check" aria-hidden="true">✓</span>
+                </button>
+                <button class="level-option" type="button" data-level="switchyard" aria-pressed="false">
+                  <span class="level-index">03</span><span class="level-name">THE SWITCHYARD</span><span class="level-check" aria-hidden="true">✓</span>
+                </button>
+              </div>
+              <p class="level-description" id="level-description" aria-live="polite">A quiet start. Learn the controls and trace the first pressure line.</p>
+            </div>
+
+            <button class="start-button" id="start-game" type="button">
+              <span class="start-button-icon" aria-hidden="true">▶</span>
+              <span>START OPERATION</span>
+              <span class="button-arrow" aria-hidden="true">↗</span>
+            </button>
+
+            <div class="sound-console">
+              <span class="control-label">AUDIO SYSTEM</span>
+              <button class="sound-toggle" id="sound-toggle" type="button" aria-pressed="true">
+                <span class="sound-icon" aria-hidden="true">♫</span>
+                <span class="sound-toggle-label">SOUND ON</span>
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+              </button>
+              <label class="volume-control" for="volume-control">
+                <span class="volume-icon" aria-hidden="true">VOL</span>
+                <input id="volume-control" type="range" min="0" max="100" value="35" aria-label="Sound volume">
+                <output id="volume-value" for="volume-control">35%</output>
+              </label>
+            </div>
+            <p class="console-footnote"><span></span> ALL SYSTEMS NOMINAL</p>
+          </aside>
+        </div>
+
+        <div class="game-hud" id="game-hud" hidden>
+          <div class="hud-mission"><span class="hud-overline">ACTIVE OPERATION</span><strong id="hud-level">THE FOUNDRY</strong></div>
+          <button class="hud-pause" id="pause-game" type="button" aria-label="Pause game">Ⅱ <span>PAUSE</span></button>
+        </div>
+
+        <section class="pause-screen" id="pause-screen" aria-label="Game paused" hidden>
+          <p class="console-kicker">OPERATION ON HOLD</p>
+          <h2>SYSTEM PAUSED</h2>
+          <p>Your progress is standing by.</p>
+          <button class="start-button" id="resume-game" type="button">
+            <span class="start-button-icon" aria-hidden="true">▶</span><span>RESUME OPERATION</span><span class="button-arrow" aria-hidden="true">↗</span>
+          </button>
+          <button class="return-button" id="return-to-menu" type="button">↶ &nbsp; RETURN TO CONSOLE</button>
+        </section>
       </section>
 
-      <p class="game-help">Enter or click to start · Arrow keys / WASD to move · Escape to pause</p>
+      <footer class="status-bar">
+        <p><span class="footer-dot"></span> REWIND INDUSTRIES <span class="footer-divider">/</span> EST. 1894</p>
+        <p class="footer-center">KEEP THE PRESSURE MOVING</p>
+        <p>BUILD <span class="build-number">0.1.07</span></p>
+      </footer>
+      <p class="sr-only" id="audio-status" role="status" aria-live="polite"></p>
     </main>
   </body>
 </html>
