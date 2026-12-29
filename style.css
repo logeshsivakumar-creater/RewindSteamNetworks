@@ -754,10 +754,42 @@ kbd {
   font-size: 0.44rem;
 }
 
-.machine-dock-heading output {
+.machine-dock-readouts > output {
   flex: 0 0 auto;
   color: var(--brass-light);
   font-size: 0.48rem;
+}
+
+.machine-dock-readouts {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 0 0 auto;
+}
+
+.rewind-resource {
+  display: grid;
+  gap: 3px;
+  min-width: 98px;
+  color: #d7cba9;
+  font-family: var(--mono);
+  font-size: 0.44rem;
+}
+
+.rewind-resource-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rewind-resource-heading output {
+  color: var(--brass-light);
+}
+
+.rewind-resource meter {
+  width: 100%;
+  height: 6px;
+  accent-color: #d5a74e;
 }
 
 .pressure-safety {
@@ -769,6 +801,18 @@ kbd {
   font-family: var(--mono);
   font-size: 0.5rem;
   letter-spacing: 0.035em;
+}
+
+.resource-feedback {
+  margin: -2px 0 7px;
+  color: #ffb078;
+  font-family: var(--mono);
+  font-size: 0.49rem;
+  letter-spacing: 0.035em;
+}
+
+.resource-feedback[hidden] {
+  display: none;
 }
 
 .pressure-safety[data-state="warning"],
@@ -1622,6 +1666,20 @@ kbd {
     align-items: flex-start;
     flex-direction: column;
     gap: 4px;
+  }
+
+  .machine-dock-readouts {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .rewind-resource {
+    flex: 1 1 98px;
+  }
+
+  .machine-dock-readouts > output {
+    text-align: right;
   }
 
   .machine-controls {

@@ -43,7 +43,7 @@
 
             <div class="field-notes">
               <span class="note-icon" aria-hidden="true">01</span>
-              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br><kbd>E</kbd> interacts · <kbd>Q</kbd>/<kbd>E</kbd> turn nearby valves.<br><kbd>R</kbd> reviews rewind dependencies · <kbd>H</kbd> global history.<br>Use <b>≋</b> on a machine for its action timeline; click to operate.</p>
+              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br><kbd>E</kbd> interacts · <kbd>Q</kbd>/<kbd>E</kbd> turn nearby valves.<br><kbd>R</kbd> reviews rewind dependencies · <kbd>H</kbd> global history.<br>Use <b>≋</b> on a machine for its action timeline; click to operate.<br>Manage 100 energy: activations cost 4-12; rewinds cap at 15 seconds.</p>
             </div>
           </section>
 
@@ -105,10 +105,20 @@
 
         <aside class="machine-dock" id="machine-dock" aria-label="Machine network controls" hidden>
           <div class="machine-dock-heading">
-            <p><span class="network-live-dot"></span> LIVE PRESSURE NETWORK <span class="dock-hint">OPERATE · ↶ DEPENDENCY REVIEW · ≋ OBJECT TIMELINE</span></p>
-            <output id="network-output" aria-live="polite">TURBINE OUTPUT 0 KW · FEED 0 PSI</output>
+            <p><span class="network-live-dot"></span> LIVE PRESSURE NETWORK <span class="dock-hint">ACTIVATION COST · ↶ LIMITED REWIND</span></p>
+            <div class="machine-dock-readouts">
+              <div class="rewind-resource">
+                <div class="rewind-resource-heading">
+                  <label for="rewind-energy-meter">REWIND CELL</label>
+                  <output id="rewind-energy-output" for="rewind-energy-meter">100 / 100</output>
+                </div>
+                <meter id="rewind-energy-meter" min="0" max="100" value="100" aria-label="Rewind energy"></meter>
+              </div>
+              <output id="network-output" aria-live="polite">TURBINE OUTPUT 0 KW · FEED 0 PSI</output>
+            </div>
           </div>
           <p class="pressure-safety" id="pressure-safety" data-state="isolated" role="status" aria-live="polite">⚠ NETWORK INCOMPLETE · CONNECT AND BALANCE ALL MACHINES</p>
+          <p class="resource-feedback" id="resource-feedback" role="status" aria-live="polite" hidden></p>
           <div class="machine-controls" id="machine-controls"></div>
         </aside>
 

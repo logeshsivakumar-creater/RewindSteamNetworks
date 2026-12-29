@@ -6,6 +6,18 @@ const MIN_VISIBLE_FLOW_RATE = 0.05;
 const MIN_SAFE_PRESSURE = 30;
 const MAX_SAFE_PRESSURE = 95;
 const PRESSURE_BALANCE_HOLD_SECONDS = 6;
+const REWIND_ENERGY_CAPACITY = 100;
+const MAX_REWIND_DURATION_SECONDS = 15;
+const REWIND_ENERGY_PER_SECOND = 2;
+const MIN_REWIND_ENERGY_COST = 5;
+const MACHINE_ACTIVATION_COSTS = Object.freeze({
+  boiler: 12,
+  valve: 6,
+  "pressure-pipe": 4,
+  "gear-train": 9,
+  "steam-generator": 12,
+  "output-turbine": 12,
+});
 const PRESSURE_PORTS = Object.freeze({
   boiler: { input: false, output: true },
   "pressure-pipe": { input: true, output: true },
@@ -2205,6 +2217,10 @@ class Game {
     this.machineDock = this.getElement("#machine-dock");
     this.machineControls = this.getElement("#machine-controls");
     this.networkOutput = this.getElement("#network-output");
+    this.rewindEnergyMeter = this.getElement("#rewind-energy-meter");
+    this.rewindEnergyOutput = this.getElement("#rewind-energy-output");
+    this.resourceFeedback = this.getElement("#resource-feedback");
+    this.rewindEnergy = REWIND_ENERGY_CAPACITY;
     this.pressureSafetyOutput = this.getElement("#pressure-safety");
     this.pressureReport = this.machineNetwork.getPressureSafetyReport();
     this.pressureBalanceTimer = 0;
@@ -2376,6 +2392,7 @@ class Game {
           ? "HIGH PRESSURE"
           : machine.pressureCondition === "isolated" ? "ISOLATED LINE" : "";
       const activeHazards = machine.hazardWarnings.join(", ");
+      const activationCost = this.getMachineActivationCost(machine);
       control.container.dataset.state = machine.stateCode;
       control.container.dataset.pressureCondition = machine.pressureCondition;
       control.container.dataset.hazardActive = String(machine.hazardWarnings.length > 0);
@@ -2384,7 +2401,8 @@ class Game {
         "aria-label",
         `${machine.name}: ${machine.status}, ${machine.metric}.` +
           `${pressureWarning ? ` Pressure warning: ${pressureWarning}.` : ""}` +
-          `${activeHazards ? ` Active hazard: ${activeHazards}.` : ""} Click to ${action}.`,
+          `${activeHazards ? ` Active hazard: ${activeHazards}.` : ""} Click to ${action}.` +
+          `${!machine.enabled ? ` Activation cost: ${activationCost} energy.` : ""}`,
       );
       const controlsDisabled =
         this.state !== GameState.PLAYING || this.historyOpen || this.objectHistoryOpen;
@@ -2403,13 +2421,67 @@ class Game {
       control.detail.textContent =
         `${machine.status} · ${machine.metric}` +
           `${pressureWarning ? ` · ⚠ ${pressureWarning}` : ""}` +
-          `${activeHazards ? ` · ⚠ ${activeHazards}` : ""}`;
+          `${activeHazards ? ` · ⚠ ${activeHazards}` : ""}` +
+          `${!machine.enabled ? ` · ACTIVATE ${activationCost} CELL` : ""}`;
     }
 
     const turbine = this.machineNetwork.byId.get("output-turbine");
     this.networkOutput.textContent =
       `TURBINE OUTPUT ${Math.round(turbine.powerOutput)} KW · FEED ${Math.round(turbine.inputPressure)} PSI`;
+    this.updateResourceDisplay();
     this.updatePressureSafetyDisplay();
+  }
+
+  getMachineActivationCost(machine) {
+    const cost = MACHINE_ACTIVATION_COSTS[machine.kind];
+    if (cost === undefined) {
+      throw new Error(`No activation cost is configured for machine kind "${machine.kind}".`);
+    }
+    return cost;
+  }
+
+  getRewindQuote(targetTime) {
+    const duration = Math.max(0, this.gameTime - targetTime);
+    const cost = Math.max(
+      MIN_REWIND_ENERGY_COST,
+      Math.ceil(duration * REWIND_ENERGY_PER_SECOND),
+    );
+    return {
+      duration,
+      cost,
+      withinDuration: duration <= MAX_REWIND_DURATION_SECONDS,
+      canAfford: cost <= this.rewindEnergy,
+    };
+  }
+
+  updateResourceDisplay() {
+    this.rewindEnergyMeter.value = this.rewindEnergy;
+    this.rewindEnergyOutput.textContent =
+      `${this.rewindEnergy} / ${REWIND_ENERGY_CAPACITY}`;
+    this.rewindEnergyOutput.value = `${this.rewindEnergy} / ${REWIND_ENERGY_CAPACITY}`;
+  }
+
+  setResourceFeedback(message) {
+    this.resourceFeedback.textContent = message;
+    this.resourceFeedback.hidden = message.length === 0;
+  }
+
+  getRewindBlockReason(quote) {
+    if (!quote.withinDuration) {
+      return `REWIND LIMIT: ${Math.ceil(quote.duration)}S BACK EXCEEDS THE ${MAX_REWIND_DURATION_SECONDS}S CAP`;
+    }
+    if (!quote.canAfford) {
+      return `LOW REWIND ENERGY: NEED ${quote.cost}, HAVE ${this.rewindEnergy}`;
+    }
+    return "";
+  }
+
+  spendRewindEnergy(quote) {
+    this.rewindEnergy -= quote.cost;
+    this.updateResourceDisplay();
+    this.setResourceFeedback(
+      `REWOUND ${Math.ceil(quote.duration)}S · -${quote.cost} ENERGY · ${this.rewindEnergy} LEFT`,
+    );
   }
 
   updatePressureSafetyDisplay() {
@@ -2484,6 +2556,17 @@ class Game {
       throw new Error(`Unknown machine "${machineId}".`);
     }
 
+    const willActivate = machine.kind === "valve"
+      ? !machine.enabled && direction > 0 && machine.position === 0
+      : !machine.enabled;
+    const activationCost = willActivate ? this.getMachineActivationCost(machine) : 0;
+    if (activationCost > this.rewindEnergy) {
+      this.setResourceFeedback(
+        `NOT ENOUGH ENERGY TO ACTIVATE ${machine.name} · NEED ${activationCost}, HAVE ${this.rewindEnergy}`,
+      );
+      return;
+    }
+
     const before = this.machineHistory.snapshot(this.machineNetwork, this.gameTime);
     const previousMachineState = this.machineHistory.snapshotMachine(machine);
     if (machine.kind === "valve") {
@@ -2494,6 +2577,14 @@ class Game {
     this.machineNetwork.update(0);
     const after = this.machineHistory.snapshot(this.machineNetwork, this.gameTime);
     if (MachineHistory.machineChanged(before, after, machineId)) {
+      if (activationCost > 0) {
+        this.rewindEnergy -= activationCost;
+        this.setResourceFeedback(
+          `ACTIVATED ${machine.name} · -${activationCost} ENERGY · ${this.rewindEnergy} LEFT`,
+        );
+      } else {
+        this.setResourceFeedback("");
+      }
       const currentMachineState = this.machineHistory.snapshotMachine(machine);
       const actionLabel = machine.kind === "valve"
         ? `${previousMachineState.valvePosition * 45}° → ${currentMachineState.valvePosition * 45}°`
@@ -2641,20 +2732,26 @@ class Game {
       ? "PAUSE REVIEW"
       : this.objectHistoryCursor < actions.length ? "RESUME REVIEW" : "PLAY REVIEW";
     this.objectHistoryPlayButton.setAttribute("aria-pressed", String(this.objectHistoryPlayback));
-    this.objectHistoryRewindButton.disabled = this.objectHistoryCursor >= actions.length;
     const selectedAction = actions[this.objectHistoryCursor];
+    const quote = selectedAction ? this.getRewindQuote(selectedAction.elapsedSeconds) : null;
+    const blockReason = quote ? this.getRewindBlockReason(quote) : "";
+    this.objectHistoryRewindButton.disabled =
+      !selectedAction || Boolean(blockReason);
     const isPendingRewind = Boolean(
       selectedAction &&
+      !blockReason &&
       this.pendingObjectRewind?.machineId === machine.id &&
       this.pendingObjectRewind.actionId === selectedAction.id,
     );
     this.objectHistoryRewindButton.textContent =
-      isPendingRewind ? "CONFIRM REWIND" : "REVIEW REWIND IMPACT";
+      blockReason
+        ? quote && !quote.withinDuration ? "DURATION LIMIT" : "LOW ENERGY"
+        : isPendingRewind ? "CONFIRM REWIND" : "REVIEW REWIND IMPACT";
     this.objectHistoryRewindButton.setAttribute(
       "aria-label",
       isPendingRewind
         ? `Confirm rewinding ${machine.name} after reviewing its network dependencies.`
-        : `Review the network impact before rewinding ${machine.name}.`,
+        : blockReason || `Review the network impact before rewinding ${machine.name}.`,
     );
     this.objectHistoryFeedback.dataset.mode = this.objectHistoryPlayback
       ? "playing"
@@ -2674,9 +2771,16 @@ class Game {
     const state = action ? action.state : this.machineHistory.snapshotMachine(machine);
 
     this.objectHistorySelectionLabel.textContent = isLive ? "LIVE MACHINE STATE" : action.label;
-    this.objectHistorySelectionMeta.textContent = isLive
-      ? `CURRENT · OPERATION TIME ${this.formatHistoryTime(this.gameTime)}`
-      : `RECORDED BEFORE ACTION · ${this.formatHistoryTime(action.elapsedSeconds)}`;
+    if (isLive) {
+      this.objectHistorySelectionMeta.textContent =
+        `CURRENT · OPERATION TIME ${this.formatHistoryTime(this.gameTime)}`;
+    } else {
+      const quote = this.getRewindQuote(action.elapsedSeconds);
+      const blockReason = this.getRewindBlockReason(quote);
+      this.objectHistorySelectionMeta.textContent =
+        `RECORDED BEFORE ACTION · AGE ${Math.ceil(quote.duration)}S · ` +
+        (blockReason || `COST ${quote.cost} ENERGY`);
+    }
     const details = [
       state.activation ? "ON" : "OFF",
       state.state,
@@ -2702,10 +2806,11 @@ class Game {
       return;
     }
     const actions = this.machineHistory.getObjectActions(this.objectHistoryMachineId);
+    this.updateObjectHistorySelection();
+    this.updateObjectHistoryRewindControl(actions);
     if (this.objectHistoryCursor !== actions.length) {
       return;
     }
-    this.updateObjectHistorySelection();
     const stateLabel = this.objectHistoryEvents.querySelector(
       `button[data-object-history-index="${actions.length}"] .object-history-event-state`,
     );
@@ -2713,6 +2818,29 @@ class Game {
       const machine = this.machineNetwork.byId.get(this.objectHistoryMachineId);
       stateLabel.textContent = this.machineHistory.snapshotMachine(machine).state;
     }
+  }
+
+  updateObjectHistoryRewindControl(actions) {
+    const action = actions[this.objectHistoryCursor];
+    const quote = action ? this.getRewindQuote(action.elapsedSeconds) : null;
+    const blockReason = quote ? this.getRewindBlockReason(quote) : "";
+    const pending = action &&
+      this.pendingObjectRewind?.machineId === this.objectHistoryMachineId &&
+      this.pendingObjectRewind.actionId === action.id;
+    this.objectHistoryRewindButton.disabled = !action || Boolean(blockReason);
+    this.objectHistoryRewindButton.textContent = blockReason
+      ? quote && !quote.withinDuration ? "DURATION LIMIT" : "LOW ENERGY"
+      : pending ? "CONFIRM REWIND" : "REVIEW REWIND IMPACT";
+    this.objectHistoryRewindButton.setAttribute(
+      "aria-label",
+      blockReason || (pending
+        ? `Confirm rewinding ${this.objectHistoryName.textContent} after impact review.`
+        : `Review rewind impact for ${this.objectHistoryName.textContent}.`),
+    );
+    this.objectHistoryRewindButton.title = blockReason ||
+      (quote
+        ? `Rewind cost: ${quote.cost} energy. Maximum duration: ${MAX_REWIND_DURATION_SECONDS} seconds.`
+        : "Select a recorded action to rewind.");
   }
 
   selectObjectHistoryMarker(index) {
@@ -2778,6 +2906,14 @@ class Game {
     }
     const machine = this.machineNetwork.byId.get(this.objectHistoryMachineId);
     const action = actions[this.objectHistoryCursor];
+    const quote = this.getRewindQuote(action.elapsedSeconds);
+    const blockReason = this.getRewindBlockReason(quote);
+    if (blockReason) {
+      this.pendingObjectRewind = null;
+      this.setResourceFeedback(blockReason);
+      this.renderObjectHistory();
+      return;
+    }
     const pending = this.pendingObjectRewind;
     if (!pending || pending.machineId !== machine.id ||
       pending.actionId !== action.id) {
@@ -2803,6 +2939,7 @@ class Game {
       this.renderObjectHistory();
       return;
     }
+    this.spendRewindEnergy(quote);
     this.objectHistoryPlayback = false;
     this.pendingObjectRewind = null;
     this.objectHistoryCursor = result.remaining;
@@ -2822,14 +2959,18 @@ class Game {
       throw new Error(`Cannot preview a missing rewind action for "${machineId}".`);
     }
     const impact = this.machineNetwork.getDependencyImpact(machineId);
+    const quote = this.getRewindQuote(action.elapsedSeconds);
+    const blockReason = this.getRewindBlockReason(quote);
     const upstream = impact.upstream.map((dependency) => dependency.name).join(" → ") || "NONE";
     const downstream = impact.downstream.map((dependent) => dependent.name).join(" → ") || "NONE";
     this.objectHistoryFeedback.dataset.mode = "impact";
     this.objectHistoryFeedback.textContent =
       `REWIND IMPACT · UNDO ${action.label} ON ${machine.name}. ` +
       `UPSTREAM: ${upstream}. DOWNSTREAM AFFECTED: ${downstream}. ` +
-      "ONLY THE SELECTED MACHINE WILL RESTORE; THE NETWORK AND DEPENDENTS KEEP RUNNING. " +
-      "CONFIRM TO APPLY.";
+      `ONLY THE SELECTED MACHINE WILL RESTORE; THE NETWORK AND DEPENDENTS KEEP RUNNING. ` +
+      (blockReason
+        ? `${blockReason}.`
+        : `COST ${quote.cost} ENERGY · ${Math.ceil(quote.duration)}S BACK · CONFIRM TO APPLY.`);
   }
 
   closeHistory() {
@@ -2860,7 +3001,7 @@ class Game {
     this.historyEntries.replaceChildren();
     const entries = this.machineHistory.entries;
     this.historySummary.textContent =
-      `${entries.length} SNAPSHOTS · AUTO CAPTURE EVERY 0.5 SEC · RESTORE TO BRANCH THE RECORD`;
+      `${entries.length} SNAPSHOTS · AUTO CAPTURE EVERY 0.5 SEC · RESTORE COSTS ENERGY · MAX ${MAX_REWIND_DURATION_SECONDS}S`;
 
     for (const entry of [...entries].reverse()) {
       const item = document.createElement("li");
@@ -2890,8 +3031,12 @@ class Game {
     }
 
     this.historySelectedTitle.textContent = selectedEntry.label;
+    const quote = this.getRewindQuote(selectedEntry.elapsedSeconds);
+    const blockReason = this.getRewindBlockReason(quote);
     this.historySelectedMeta.textContent =
-      `OPERATION TIME ${this.formatHistoryTime(selectedEntry.elapsedSeconds)} · ${selectedEntry.machines.length} MACHINES`;
+      `OPERATION TIME ${this.formatHistoryTime(selectedEntry.elapsedSeconds)} · ` +
+      `${selectedEntry.machines.length} MACHINES · AGE ${Math.ceil(quote.duration)}S · ` +
+      (blockReason || `COST ${quote.cost} ENERGY`);
     this.historyMachines.replaceChildren();
     for (const machine of selectedEntry.machines) {
       const row = document.createElement("div");
@@ -2919,7 +3064,9 @@ class Game {
       row.append(name, details);
       this.historyMachines.append(row);
     }
-    this.restoreHistoryButton.disabled = false;
+    this.restoreHistoryButton.disabled = Boolean(blockReason);
+    this.restoreHistoryButton.title = blockReason ||
+      `Restore this snapshot for ${quote.cost} energy. Maximum rewind: ${MAX_REWIND_DURATION_SECONDS} seconds.`;
   }
 
   restoreHistory() {
@@ -2927,10 +3074,18 @@ class Game {
       return;
     }
     const entry = this.machineHistory.select(this.machineHistory.selectedId);
+    const quote = this.getRewindQuote(entry.elapsedSeconds);
+    const blockReason = this.getRewindBlockReason(quote);
+    if (blockReason) {
+      this.setResourceFeedback(blockReason);
+      this.renderHistory(entry);
+      return;
+    }
     this.machineNetwork.restoreSnapshot(entry.machines);
     this.machineHistory.branchFrom(entry.id);
     this.machineHistory.clearObjectActions();
     this.gameTime = entry.elapsedSeconds;
+    this.spendRewindEnergy(quote);
     this.historyTimer = 0;
     this.refreshMachineControls();
     this.closeHistory();
@@ -3122,10 +3277,13 @@ class Game {
       : machine.kind === "pressure-pipe"
         ? `E  ·  ${machine.enabled ? "DISCONNECT" : "CONNECT"} ${machine.name}`
         : `E  ·  ${machine.enabled ? "SWITCH OFF" : "SWITCH ON"} ${machine.name}`;
+    const activationCost = !machine.enabled
+      ? ` · ACTIVATE ${this.getMachineActivationCost(machine)} CELL`
+      : "";
     const rewind = this.machineHistory.getObjectActionCount(machine.id) > 0
       ? " · R REVIEWS DEPENDENCIES BEFORE REWIND"
       : "";
-    const prompt = `${action}${rewind}`;
+    const prompt = `${action}${activationCost}${rewind}`;
     if (this.interactionPrompt.textContent !== prompt) {
       this.interactionPrompt.textContent = prompt;
     }
@@ -3150,6 +3308,8 @@ class Game {
   startGame() {
     this.machineNetwork.reset();
     this.machineHistory.reset();
+    this.rewindEnergy = REWIND_ENERGY_CAPACITY;
+    this.setResourceFeedback("");
     this.historyTimer = 0;
     this.gameTime = 0;
     this.pressureBalanceTimer = 0;
@@ -3177,6 +3337,7 @@ class Game {
     this.interactionPrompt.hidden = true;
     this.machineUiTimer = 0;
     this.levelHud.textContent = LEVELS[this.selectedLevelId].name;
+    this.updateResourceDisplay();
     this.refreshMachineControls();
     this.sound.play("start");
     this.canvas.focus();
