@@ -1140,6 +1140,10 @@ kbd {
   gap: 5px;
 }
 
+.machine-dock[data-level="foundry"] .machine-controls {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .machine-control {
   min-width: 0;
   min-height: 43px;

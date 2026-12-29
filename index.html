@@ -24,7 +24,7 @@
           id="game-canvas"
           width="960"
           height="600"
-          aria-label="Game field. Move with arrow keys or WASD, jump with Space, use E near machines, turn nearby valves with Q and E, press R to review the nearest machine's network dependencies before confirming a rewind, use the timeline button on a machine to play or pause its recorded history, press H to inspect global machine history, click to operate machines, and use right-click or the mouse wheel to reverse valve rotation. Watch for moving rams, rotating barriers, pressure leaks, and temporary pipe obstructions in the live network warning."
+          aria-label="Game field. For the first mission, click the machine buttons to open the valve, rewind its recent action from its timeline, open it again, and start the turbine. Keep the network pressure stable to win. Later missions add keyboard movement, hazards, and additional machines."
           tabindex="0"
         >
           Your browser does not support the HTML5 canvas.
@@ -43,7 +43,7 @@
 
             <div class="field-notes">
               <span class="note-icon" aria-hidden="true">01</span>
-              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br><kbd>E</kbd> interacts · <kbd>Q</kbd>/<kbd>E</kbd> turn nearby valves.<br><kbd>R</kbd> reviews rewind dependencies · <kbd>H</kbd> global history.<br>Use <b>≋</b> on a machine for its action timeline; click to operate.<br>Manage 100 energy: activations cost 4-12; rewinds cap at 15 seconds.</p>
+              <p><b>FIRST MISSION</b><br>The boiler is running and the pipe is fixed in place.<br>Click the valve to open it, then use <b>≋</b> to rewind that action.<br>Open the valve again, start the turbine, and hold safe pressure for six seconds.<br>Mouse controls are all you need here; later levels add more challenges.</p>
             </div>
           </section>
 
@@ -69,7 +69,7 @@
                   <span class="level-index">03</span><span class="level-name">THE PRESSURE MAZE</span><span class="level-check" aria-hidden="true">✓</span>
                 </button>
               </div>
-              <p class="level-description" id="level-description" aria-live="polite">A guided first mission: bring the boilers online, route steam, and restore the grid.</p>
+              <p class="level-description" id="level-description" aria-live="polite">A simple first mission: open one valve, try a rewind, and start the turbine.</p>
             </div>
 
             <button class="start-button" id="start-game" type="button">
@@ -148,9 +148,9 @@
         </div>
 
         <section class="level-guide" id="level-guide" aria-label="Foundry lesson" hidden>
-          <p class="level-guide-phase" id="level-guide-phase">FIELD LESSON 01 / 10</p>
-          <h2 id="level-guide-title">Bring BOILER B online</h2>
-          <p id="level-guide-instruction">Activate the second boiler. Each machine activation spends energy.</p>
+          <p class="level-guide-phase" id="level-guide-phase">FIELD LESSON 01 / 5</p>
+          <h2 id="level-guide-title">Open the valve</h2>
+          <p id="level-guide-instruction">Click INTAKE VALVE below to send steam through the pipe.</p>
           <p class="level-guide-status" id="level-guide-status" role="status" aria-live="polite"></p>
         </section>
 
@@ -250,7 +250,7 @@
           <p class="console-kicker">NETWORK RESTORED</p>
           <h2 id="victory-title">MISSION COMPLETE</h2>
           <p>Every machine is connected, pressure is stable, and the turbine is delivering power.</p>
-          <p class="victory-output" id="victory-output">TURBINE 0 KW · 0/13 MACHINES SAFE</p>
+          <p class="victory-output" id="victory-output">TURBINE 0 KW · 0/4 MACHINES SAFE</p>
           <button class="start-button" id="victory-replay" type="button">
             <span class="start-button-icon" aria-hidden="true">↻</span><span>REPLAY LEVEL</span>
           </button>

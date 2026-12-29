@@ -39,7 +39,7 @@ const GameState = Object.freeze({
 const LEVELS = Object.freeze({
   foundry: {
     name: "THE FOUNDRY",
-    description: "A guided first mission: bring the boilers online, route steam, and restore the grid.",
+    description: "A simple first mission: open one valve, try a rewind, and start the turbine.",
     playerSpeed: 260,
   },
   boiler: {
@@ -56,54 +56,29 @@ const LEVELS = Object.freeze({
 
 const FOUNDRY_TUTORIAL_STEPS = Object.freeze([
   {
-    id: "boiler",
-    title: "Bring BOILER B online",
-    instruction: "Activate the second boiler. Boiler A is already running; each machine activation spends energy.",
-  },
-  {
     id: "intake-valve",
-    title: "Open the intake valve",
-    instruction: "Turn the INTAKE VALVE one notch to send boiler pressure into the drive line.",
-  },
-  {
-    id: "drive",
-    title: "Engage the drive train",
-    instruction: "Activate the GEAR TRAIN. It depends on the intake route, and its output feeds the generator.",
+    title: "Open the valve",
+    instruction: "Click INTAKE VALVE below (or the valve in the scene) to send steam through the pipe.",
   },
   {
     id: "selective-rewind",
-    title: "Try a selective rewind",
-    instruction: "Open the INTAKE VALVE action timeline (≋), review its network impact, and rewind a recent valve action. Only that valve returns; the gear train keeps operating. If the entry is older than 15 seconds, turn the valve again to record a fresh action.",
+    title: "Try a rewind",
+    instruction: "Click ≋ beside INTAKE VALVE, select its recent opening, then review and confirm the rewind. Only the valve rewinds; the boiler keeps running.",
   },
   {
     id: "restore-intake",
-    title: "Restore the intake route",
-    instruction: "Reopen the INTAKE VALVE so pressure can reach the gear train again.",
-  },
-  {
-    id: "generator",
-    title: "Start the steam generator",
-    instruction: "Activate the STEAM GEN. It can only produce power when the upstream gear train supplies steam.",
-  },
-  {
-    id: "output-valve",
-    title: "Route steam to the turbine",
-    instruction: "Open the OUTPUT VALVE to connect generator and bypass pressure to the turbine line.",
-  },
-  {
-    id: "pressure-gate",
-    title: "Meet the pressure thresholds",
-    instruction: "If downstream pressure is low, open both valves fully. Balance the upstream machines at 30-95 PSI; the boilers and bypass feed may reach 100 PSI.",
+    title: "Restore the flow",
+    instruction: "Click INTAKE VALVE once to open it again after the rewind.",
   },
   {
     id: "turbine",
-    title: "Final challenge: start the turbine",
-    instruction: "Once the upstream threshold meter is ready, activate the TURBINE. Its final feed then joins the six-second whole-network balance.",
+    title: "Start the turbine",
+    instruction: "Click TURBINE to start it. Keep the connected network stable for six seconds to finish.",
   },
   {
     id: "balance",
-    title: "Balance the full network",
-    instruction: "Keep every connected machine in its safe pressure band for six seconds to complete the Foundry.",
+    title: "Hold steady",
+    instruction: "The turbine is running. Keep pressure in the safe range until the progress meter fills.",
   },
 ]);
 
@@ -1123,14 +1098,39 @@ class MachineNetwork {
   }
 
   configureFoundryTutorial() {
-    for (const machineId of [
-      "boiler-east",
-      "gear-train",
-      "steam-generator",
-      "output-turbine",
-    ]) {
-      this.byId.get(machineId).enabled = false;
-    }
+    this.levelId = "foundry";
+    this.machines = [
+      new BoilerMachine({
+        id: "boiler-west", name: "BOILER", x: 215, y: 334, hitRadius: 80,
+        colliders: [{ type: "rect", x: 128, y: 229, width: 174, height: 207 }],
+      }),
+      new PressurePipe({
+        id: "pipe-intake", name: "PIPE", x: 365, y: 394, hitRadius: 18,
+        colliders: [{ type: "rect", x: 302, y: 386, width: 168, height: 16, jumpable: true, jumpClearance: 20 }],
+      }),
+      new PressureValve({
+        id: "valve-west", name: "INTAKE VALVE", x: 470, y: 394, hitRadius: 28,
+        colliders: [{ type: "circle", x: 470, y: 394, radius: 15, jumpable: true, jumpClearance: 21 }],
+      }),
+      new OutputTurbine({
+        id: "output-turbine", name: "TURBINE", x: 682, y: 340, hitRadius: 36,
+        colliders: [{ type: "rect", x: 650, y: 296, width: 72, height: 134 }],
+      }),
+    ];
+    this.byId = new Map(this.machines.map((machine) => [machine.id, machine]));
+    this.colliders = [
+      ...this.machines.flatMap((machine) => machine.colliders),
+      { type: "rect", x: 0, y: 435, width: 960, height: 14,
+        jumpable: true, jumpClearance: 24, obstacleType: "platform" },
+      { type: "rect", x: 112, y: 516, width: 736, height: 14,
+        jumpable: true, jumpClearance: 24, obstacleType: "platform" },
+    ];
+    this.configureConnections([
+      { from: "boiler-west", to: "pipe-intake", efficiency: 1 },
+      { from: "pipe-intake", to: "valve-west", efficiency: 1 },
+      { from: "valve-west", to: "output-turbine", efficiency: 1 },
+    ]);
+    this.byId.get("output-turbine").enabled = false;
     this.update(0);
   }
 
@@ -1828,11 +1828,15 @@ class FactoryEnvironment {
     this.drawPipe(context, [[90, 0], [90, 90], [313, 90], [313, 242]], 13);
     this.drawPipe(context, [[394, 0], [394, 120], [612, 120], [612, 224]], 19);
     this.drawPipe(context, [[960, 118], [822, 118], [822, 218]], 18);
-    this.drawPipe(context, [[0, 352], [132, 352], [132, 394], [354, 394]], 14);
-    this.drawPipe(context, [[960, 357], [855, 357], [855, 400], [698, 400]], 14);
-    this.drawPipe(context, [[354, 394], [386, 394], [440, 394], [440, 370], [454, 370]], 10);
-    this.drawPipe(context, [[536, 350], [563, 350]], 10);
-    this.drawPipe(context, [[644, 350], [661, 350], [661, 386], [696, 386]], 11);
+    if (network.levelId === "foundry") {
+      this.drawPipe(context, [[302, 394], [470, 394], [620, 394], [620, 350], [650, 350]], 12);
+    } else {
+      this.drawPipe(context, [[0, 352], [132, 352], [132, 394], [354, 394]], 14);
+      this.drawPipe(context, [[960, 357], [855, 357], [855, 400], [698, 400]], 14);
+      this.drawPipe(context, [[354, 394], [386, 394], [440, 394], [440, 370], [454, 370]], 10);
+      this.drawPipe(context, [[536, 350], [563, 350]], 10);
+      this.drawPipe(context, [[644, 350], [661, 350], [661, 386], [696, 386]], 11);
+    }
     if (network.levelId === "switchyard") {
       this.drawPipe(context, [[480, 243], [480, 278]], 10);
       this.drawPipe(context, [[480, 278], [610, 278]], 11);
@@ -1840,14 +1844,23 @@ class FactoryEnvironment {
     }
     this.drawPressureFlow(context, network);
     this.drawBoiler(context, 128, 229, 174, 207, network.byId.get("boiler-west"));
-    this.drawBoiler(context, 730, 232, 191, 204, network.byId.get("boiler-east"));
-    if (network.levelId === "switchyard") {
-      this.drawBoiler(context, 430, 143, 100, 105, network.byId.get("boiler-central"));
+    if (network.levelId !== "foundry") {
+      this.drawBoiler(context, 730, 232, 191, 204, network.byId.get("boiler-east"));
+      if (network.levelId === "switchyard") {
+        this.drawBoiler(context, 430, 143, 100, 105, network.byId.get("boiler-central"));
+      }
+      this.drawSteamGenerator(context, network.byId.get("steam-generator"));
     }
-    this.drawSteamGenerator(context, network.byId.get("steam-generator"));
     this.drawTurbine(context, network.byId.get("output-turbine"));
     this.drawSteam(context);
-    this.drawMechanisms(context, network);
+    if (network.levelId === "foundry") {
+      const valve = network.byId.get("valve-west");
+      this.drawValve(context, valve.x, valve.y, 20, valve.angle, valve.enabled);
+      this.drawStatusLamp(context, 365, 394, network.byId.get("pipe-intake").isOperating);
+      this.drawGauge(context, 620, 307, 23, network.byId.get("output-turbine").inputPressure / 100);
+    } else {
+      this.drawMechanisms(context, network);
+    }
     if (network.levelId === "switchyard") {
       this.drawValve(context, 480, 278, 17,
         network.byId.get("valve-reserve").angle,
@@ -2263,7 +2276,12 @@ class FactoryEnvironment {
   }
 
   drawPressureFlow(context, network) {
-    const routes = [
+    const routes = network.levelId === "foundry"
+      ? [
+          { machine: "pipe-intake", points: [[302, 394], [470, 394]] },
+          { machine: "valve-west", points: [[470, 394], [620, 394], [620, 350], [650, 350]] },
+        ]
+      : [
       { machine: "pipe-intake", points: [[302, 394], [354, 394], [386, 391]] },
       { machine: "pipe-drive", points: [[386, 391], [440, 391], [440, 370], [496, 370]] },
       { machine: "pipe-generator", points: [[496, 349], [536, 349], [563, 350]] },
@@ -2317,7 +2335,9 @@ class FactoryEnvironment {
   }
 
   drawNetworkIndicators(context, network) {
-    const indicators = [
+    const indicators = network.levelId === "foundry"
+      ? [{ id: "pipe-intake", x: 365, y: 394 }]
+      : [
       { id: "pipe-intake", x: 342, y: 394 },
       { id: "pipe-drive", x: 432, y: 380 },
       { id: "pipe-generator", x: 549, y: 350 },
@@ -2339,6 +2359,9 @@ class FactoryEnvironment {
   }
 
   drawHazards(context, network) {
+    if (!network.hazardsEnabled) {
+      return;
+    }
     for (const blocker of network.hazards.filter((hazard) =>
       hazard.type === "moving-blocker")) {
       const blockerX = blocker.collider.x + blocker.collider.width / 2;
@@ -2964,6 +2987,13 @@ class Game {
           : machine.pressureCondition === "isolated" ? "ISOLATED LINE" : "";
       const activeHazards = machine.hazardWarnings.join(", ");
       const activationCost = this.getMachineActivationCost(machine);
+      const fixedInTutorial = this.foundryTutorial.enabled &&
+        (machine.id === "boiler-west" || machine.id === "pipe-intake");
+      const actionDescription = fixedInTutorial
+        ? machine.id === "boiler-west"
+          ? "Already running and fixed for this introductory mission."
+          : "Fixed pipe; no operation is needed in this introductory mission."
+        : `Click to ${action}.`;
       control.container.dataset.state = machine.stateCode;
       control.container.dataset.pressureCondition = machine.pressureCondition;
       control.container.dataset.hazardActive = String(machine.hazardWarnings.length > 0);
@@ -2972,13 +3002,13 @@ class Game {
         "aria-label",
         `${machine.name}: ${machine.status}, ${machine.metric}.` +
           `${pressureWarning ? ` Pressure warning: ${pressureWarning}.` : ""}` +
-          `${activeHazards ? ` Active hazard: ${activeHazards}.` : ""} Click to ${action}.` +
+        `${activeHazards ? ` Active hazard: ${activeHazards}.` : ""} ${actionDescription}` +
           `${!machine.enabled ? ` Activation cost: ${activationCost} energy.` : ""}`,
       );
       const controlsDisabled =
         this.state !== GameState.PLAYING || this.historyOpen || this.objectHistoryOpen;
-      control.button.disabled = controlsDisabled;
-      control.historyButton.disabled = controlsDisabled;
+      control.button.disabled = controlsDisabled || fixedInTutorial;
+      control.historyButton.disabled = controlsDisabled || fixedInTutorial;
       control.rewindButton.disabled =
         controlsDisabled || rewindCount === 0;
       control.rewindCount.textContent = String(rewindCount);
@@ -2993,6 +3023,7 @@ class Game {
         `${machine.status} · ${machine.metric}` +
           `${pressureWarning ? ` · ⚠ ${pressureWarning}` : ""}` +
           `${activeHazards ? ` · ⚠ ${activeHazards}` : ""}` +
+          `${fixedInTutorial ? " · FIXED" : ""}` +
           `${!machine.enabled ? ` · ACTIVATE ${activationCost} CELL` : ""}`;
     }
 
@@ -3012,16 +3043,21 @@ class Game {
     return cost;
   }
 
-  getRewindQuote(targetTime) {
+  getRewindQuote(targetTime, machineId = null) {
     const duration = Math.max(0, this.gameTime - targetTime);
-    const cost = Math.max(
-      MIN_REWIND_ENERGY_COST,
-      Math.ceil(duration * REWIND_ENERGY_PER_SECOND),
-    );
+    const introductoryRewind = this.foundryTutorial.enabled &&
+      FOUNDRY_TUTORIAL_STEPS[this.foundryTutorial.step]?.id === "selective-rewind" &&
+      machineId === "valve-west";
+    const cost = introductoryRewind
+      ? MIN_REWIND_ENERGY_COST
+      : Math.max(
+          MIN_REWIND_ENERGY_COST,
+          Math.ceil(duration * REWIND_ENERGY_PER_SECOND),
+        );
     return {
       duration,
       cost,
-      withinDuration: duration <= MAX_REWIND_DURATION_SECONDS,
+      withinDuration: introductoryRewind || duration <= MAX_REWIND_DURATION_SECONDS,
       canAfford: cost <= this.rewindEnergy,
     };
   }
@@ -3205,7 +3241,9 @@ class Game {
 
   updatePressurePuzzle(deltaSeconds) {
     this.pressureReport = this.machineNetwork.getPressureSafetyReport();
-    if (!this.pressureReport.isSafe) {
+    const turbineRequired = this.selectedLevelId === "foundry" &&
+      !this.machineNetwork.byId.get("output-turbine").enabled;
+    if (!this.pressureReport.isSafe || turbineRequired) {
       this.pressureBalanceTimer = 0;
     } else if (!this.pressureBalanceComplete) {
       this.pressureBalanceTimer += deltaSeconds;
@@ -3213,11 +3251,12 @@ class Game {
         this.pressureBalanceTimer >= PRESSURE_BALANCE_HOLD_SECONDS;
     }
 
-    const critical =
+    const critical = this.selectedLevelId !== "foundry" && (
       this.pressureReport.pressureWarnings.length >=
         Math.ceil(this.machineNetwork.machines.length * 0.6) ||
       this.pressureReport.isolatedMachines.length >=
-        Math.ceil(this.machineNetwork.machines.length * 0.8);
+        Math.ceil(this.machineNetwork.machines.length * 0.8)
+    );
     if (critical) {
       this.networkFailureTimer += deltaSeconds;
     } else {
@@ -3293,18 +3332,22 @@ class Game {
       throw new Error(`Unknown machine "${machineId}".`);
     }
     this.selectedMachineId = machineId;
+    if (this.foundryTutorial.enabled &&
+      (machine.id === "boiler-west" || machine.id === "pipe-intake")) {
+      this.setResourceFeedback(
+        machine.id === "boiler-west"
+          ? "BOILER IS ALREADY RUNNING · USE THE VALVE AND TURBINE CONTROLS"
+          : "PIPE IS FIXED IN THIS INTRODUCTORY MISSION",
+      );
+      return;
+    }
 
     const turbineStep = FOUNDRY_TUTORIAL_STEPS.findIndex((step) => step.id === "turbine");
     if (this.foundryTutorial.enabled &&
       machine.id === "output-turbine" &&
       !machine.enabled &&
       this.foundryTutorial.step < turbineStep) {
-      const pressureStatus = this.getFoundryUpstreamPressureStatus();
-      this.setResourceFeedback(
-        `TURBINE LOCKED · UPSTREAM PRESSURE ${pressureStatus.safeCount}/${pressureStatus.total} SAFE · ` +
-        `TARGET ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI · ` +
-        `BOILER/BYPASS ≤${MAX_STEAM_PRESSURE} PSI`,
-      );
+      this.setResourceFeedback("TURBINE LOCKED · FOLLOW THE SHORT FIELD LESSON FIRST");
       return;
     }
 
@@ -3500,7 +3543,9 @@ class Game {
       : this.objectHistoryCursor < actions.length ? "RESUME REVIEW" : "PLAY REVIEW";
     this.objectHistoryPlayButton.setAttribute("aria-pressed", String(this.objectHistoryPlayback));
     const selectedAction = actions[this.objectHistoryCursor];
-    const quote = selectedAction ? this.getRewindQuote(selectedAction.elapsedSeconds) : null;
+    const quote = selectedAction
+      ? this.getRewindQuote(selectedAction.elapsedSeconds, machine.id)
+      : null;
     const blockReason = quote ? this.getRewindBlockReason(quote) : "";
     this.objectHistoryRewindButton.disabled =
       !selectedAction || Boolean(blockReason);
@@ -3542,7 +3587,7 @@ class Game {
       this.objectHistorySelectionMeta.textContent =
         `CURRENT · OPERATION TIME ${this.formatHistoryTime(this.gameTime)}`;
     } else {
-      const quote = this.getRewindQuote(action.elapsedSeconds);
+      const quote = this.getRewindQuote(action.elapsedSeconds, machine.id);
       const blockReason = this.getRewindBlockReason(quote);
       this.objectHistorySelectionMeta.textContent =
         `RECORDED BEFORE ACTION · AGE ${Math.ceil(quote.duration)}S · ` +
@@ -3589,7 +3634,9 @@ class Game {
 
   updateObjectHistoryRewindControl(actions) {
     const action = actions[this.objectHistoryCursor];
-    const quote = action ? this.getRewindQuote(action.elapsedSeconds) : null;
+    const quote = action
+      ? this.getRewindQuote(action.elapsedSeconds, this.objectHistoryMachineId)
+      : null;
     const blockReason = quote ? this.getRewindBlockReason(quote) : "";
     const pending = action &&
       this.pendingObjectRewind?.machineId === this.objectHistoryMachineId &&
@@ -3673,7 +3720,7 @@ class Game {
     }
     const machine = this.machineNetwork.byId.get(this.objectHistoryMachineId);
     const action = actions[this.objectHistoryCursor];
-    const quote = this.getRewindQuote(action.elapsedSeconds);
+    const quote = this.getRewindQuote(action.elapsedSeconds, machine.id);
     const blockReason = this.getRewindBlockReason(quote);
     if (blockReason) {
       this.pendingObjectRewind = null;
@@ -3734,7 +3781,7 @@ class Game {
       throw new Error(`Cannot preview a missing rewind action for "${machineId}".`);
     }
     const impact = this.machineNetwork.getDependencyImpact(machineId);
-    const quote = this.getRewindQuote(action.elapsedSeconds);
+    const quote = this.getRewindQuote(action.elapsedSeconds, machineId);
     const blockReason = this.getRewindBlockReason(quote);
     const upstream = impact.upstream.map((dependency) => dependency.name).join(" → ") || "NONE";
     const downstream = impact.downstream.map((dependent) => dependent.name).join(" → ") || "NONE";
@@ -4174,28 +4221,15 @@ class Game {
       this.renderFoundryTutorial();
       return;
     }
-    if (step.id === "pressure-gate") {
-      this.renderFoundryTutorialStatus(this.getFoundryUpstreamPressureStatus());
-    }
   }
 
   isFoundryTutorialStepComplete(stepId) {
     switch (stepId) {
-      case "boiler":
-        return this.machineNetwork.byId.get("boiler-east").enabled;
       case "intake-valve":
       case "restore-intake":
         return this.machineNetwork.byId.get("valve-west").position > 0;
-      case "drive":
-        return this.machineNetwork.byId.get("gear-train").enabled;
       case "selective-rewind":
         return this.foundryTutorial.rewindDemonstrated;
-      case "generator":
-        return this.machineNetwork.byId.get("steam-generator").enabled;
-      case "output-valve":
-        return this.machineNetwork.byId.get("valve-east").position > 0;
-      case "pressure-gate":
-        return this.getFoundryUpstreamPressureStatus().ready;
       case "turbine":
         return this.machineNetwork.byId.get("output-turbine").enabled;
       case "balance":
@@ -4203,37 +4237,6 @@ class Game {
       default:
         throw new Error(`Unknown Foundry tutorial step "${stepId}".`);
     }
-  }
-
-  getFoundryUpstreamPressureStatus() {
-    const report = this.pressureReport;
-    const upstreamMachines = this.machineNetwork.machines.filter(
-      (machine) => machine.id !== "output-turbine" && machine.id !== "pipe-turbine",
-    );
-    const safeCount = upstreamMachines.filter((machine) => {
-      const upperLimit = machine.kind === "boiler" || machine.id === "pipe-bypass"
-        ? MAX_STEAM_PRESSURE
-        : MAX_SAFE_PRESSURE;
-      return machine.pressure >= MIN_SAFE_PRESSURE && machine.pressure <= upperLimit;
-    }).length;
-    const topologyReady = report.isolatedMachines.length === 1 &&
-      report.isolatedMachines[0].id === "output-turbine";
-    return {
-      safeCount,
-      total: upstreamMachines.length,
-      ready: topologyReady && safeCount === upstreamMachines.length,
-    };
-  }
-
-  renderFoundryTutorialStatus(pressureStatus) {
-    const status = `UPSTREAM PRESSURE ${pressureStatus.safeCount}/${pressureStatus.total} SAFE · ` +
-      `TARGET ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI · ` +
-      `BOILER/BYPASS ≤${MAX_STEAM_PRESSURE} PSI · ` +
-      (pressureStatus.ready ? "TURBINE UNLOCKED" : "TURBINE LOCKED");
-    if (this.levelGuideStatus.textContent !== status) {
-      this.levelGuideStatus.textContent = status;
-    }
-    this.levelGuideStatus.dataset.state = pressureStatus.ready ? "ready" : "waiting";
   }
 
   renderFoundryTutorial() {
@@ -4247,8 +4250,8 @@ class Game {
       this.levelGuidePhase.textContent = "MISSION COMPLETE";
       this.levelGuideTitle.textContent = "Foundry restored";
       this.levelGuideInstruction.textContent =
-        "The pressure network is balanced. Boiler Row adds new operating hazards.";
-      this.levelGuideStatus.textContent = "ALL 13 MACHINES ONLINE · NETWORK BALANCED";
+        "The pressure network is balanced. Boiler Row introduces more machines and hazards.";
+      this.levelGuideStatus.textContent = "4 MACHINES ONLINE · NETWORK BALANCED";
       return;
     }
     this.levelGuidePhase.textContent =
@@ -4256,14 +4259,9 @@ class Game {
       `${String(FOUNDRY_TUTORIAL_STEPS.length).padStart(2, "0")}`;
     this.levelGuideTitle.textContent = step.title;
     this.levelGuideInstruction.textContent = step.instruction;
-    this.levelGuideStatus.textContent = step.id === "pressure-gate"
-      ? "UPSTREAM PRESSURE 0/0 SAFE · TURBINE LOCKED"
-      : step.id === "turbine"
-        ? "UPSTREAM THRESHOLDS MET · ACTIVATE TURBINE FOR FINAL CHALLENGE"
-        : step.id === "balance"
-          ? `HOLD ALL MACHINES AT ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI FOR ` +
-            `${PRESSURE_BALANCE_HOLD_SECONDS} SECONDS`
-          : "";
+    this.levelGuideStatus.textContent = step.id === "balance"
+      ? `HOLD AT ${MIN_SAFE_PRESSURE}-${MAX_SAFE_PRESSURE} PSI FOR ${PRESSURE_BALANCE_HOLD_SECONDS} SECONDS`
+      : "";
   }
 
   startGame() {
@@ -4330,6 +4328,7 @@ class Game {
     this.defeatScreen.hidden = true;
     this.hud.hidden = false;
     this.machineDock.hidden = false;
+    this.machineDock.dataset.level = this.selectedLevelId;
     this.interactionPrompt.hidden = true;
     this.machineUiTimer = 0;
     this.levelHud.textContent = LEVELS[this.selectedLevelId].name;
