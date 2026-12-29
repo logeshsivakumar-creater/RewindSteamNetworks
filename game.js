@@ -713,6 +713,137 @@ class MachineNetwork {
       .filter(({ machine, distance }) => distance <= machine.hitRadius + 24)
       .sort((left, right) => left.distance - right.distance)[0]?.machine ?? null;
   }
+
+  restoreSnapshot(states) {
+    if (states.length !== this.machines.length) {
+      throw new Error("Cannot restore an incomplete machine snapshot.");
+    }
+
+    const restoredIds = new Set();
+    for (const state of states) {
+      const machine = this.byId.get(state.id);
+      if (!machine || restoredIds.has(state.id) ||
+        !Number.isFinite(state.position?.x) || !Number.isFinite(state.position?.y) ||
+        !Number.isFinite(state.rotation) || typeof state.activation !== "boolean" ||
+        !Number.isFinite(state.inputPressure) || !Number.isFinite(state.outputPressure)) {
+        throw new Error(`Invalid machine snapshot entry "${state.id}".`);
+      }
+      restoredIds.add(machine.id);
+    }
+
+    if (restoredIds.size !== this.machines.length) {
+      throw new Error("Machine snapshot does not match the current network.");
+    }
+
+    for (const state of states) {
+      const machine = this.byId.get(state.id);
+      machine.x = state.position.x;
+      machine.y = state.position.y;
+      machine.enabled = state.activation;
+      machine.inputPressure = state.inputPressure;
+      machine.outputPressure = state.outputPressure;
+      if ("angle" in machine) {
+        machine.angle = state.rotation;
+      }
+      if (machine.kind === "valve") {
+        machine.position = state.valvePosition;
+      }
+      if ("pressure" in machine) {
+        machine.pressure = state.pressure;
+        machine.thermalLoad = state.thermalLoad;
+      }
+      if ("rpm" in machine) {
+        machine.rpm = state.rpm;
+      }
+      if ("powerOutput" in machine) {
+        machine.powerOutput = state.powerOutput;
+      }
+    }
+    this.update(0);
+  }
+}
+
+class MachineHistory {
+  constructor(capacity = 240) {
+    this.capacity = capacity;
+    this.reset();
+  }
+
+  reset() {
+    this.entries = [];
+    this.nextId = 1;
+    this.selectedId = null;
+  }
+
+  snapshot(network, elapsedSeconds) {
+    return {
+      elapsedSeconds,
+      machines: network.machines.map((machine) => ({
+        id: machine.id,
+        name: machine.name,
+        kind: machine.kind,
+        position: { x: machine.x, y: machine.y },
+        rotation: typeof machine.angle === "number" ? machine.angle : 0,
+        activation: machine.enabled,
+        state: machine.status,
+        pressure: typeof machine.pressure === "number"
+          ? machine.pressure
+          : machine.outputPressure,
+        inputPressure: machine.inputPressure,
+        outputPressure: machine.outputPressure,
+        valvePosition: machine.kind === "valve" ? machine.position : null,
+        thermalLoad: typeof machine.thermalLoad === "number" ? machine.thermalLoad : null,
+        rpm: typeof machine.rpm === "number" ? machine.rpm : null,
+        powerOutput: typeof machine.powerOutput === "number" ? machine.powerOutput : null,
+      })),
+    };
+  }
+
+  record(network, elapsedSeconds, label) {
+    return this.recordSnapshot(this.snapshot(network, elapsedSeconds), label);
+  }
+
+  recordSnapshot(snapshot, label) {
+    const entry = {
+      id: this.nextId,
+      elapsedSeconds: snapshot.elapsedSeconds,
+      recordedAt: new Date().toISOString(),
+      label,
+      machines: snapshot.machines,
+    };
+    this.nextId += 1;
+    this.entries.push(entry);
+    if (this.entries.length > this.capacity) {
+      this.entries.shift();
+    }
+    this.selectedId = entry.id;
+    return entry;
+  }
+
+  select(id) {
+    const entry = this.entries.find((candidate) => candidate.id === id);
+    if (!entry) {
+      throw new Error(`History snapshot "${id}" is no longer available.`);
+    }
+    this.selectedId = id;
+    return entry;
+  }
+
+  branchFrom(id) {
+    const index = this.entries.findIndex((entry) => entry.id === id);
+    if (index < 0) {
+      throw new Error(`History snapshot "${id}" is no longer available.`);
+    }
+    this.entries = this.entries.slice(0, index + 1);
+    this.selectedId = id;
+    return this.entries[index];
+  }
+
+  static machineChanged(before, after, machineId) {
+    const previousState = before.machines.find((machine) => machine.id === machineId);
+    const nextState = after.machines.find((machine) => machine.id === machineId);
+    return JSON.stringify(previousState) !== JSON.stringify(nextState);
+  }
 }
 
 class FactoryEnvironment {
@@ -1482,12 +1613,23 @@ class Game {
     this.input = new Input(canvas);
     this.objects = new ObjectManager();
     this.machineNetwork = new MachineNetwork();
+    this.machineHistory = new MachineHistory();
     this.machineDock = this.getElement("#machine-dock");
     this.machineControls = this.getElement("#machine-controls");
     this.networkOutput = this.getElement("#network-output");
     this.interactionPrompt = this.getElement("#interaction-prompt");
+    this.historyPanel = this.getElement("#history-panel");
+    this.historyEntries = this.getElement("#history-entries");
+    this.historySummary = this.getElement("#history-summary");
+    this.historySelectedTitle = this.getElement("#history-selected-title");
+    this.historySelectedMeta = this.getElement("#history-selected-meta");
+    this.historyMachines = this.getElement("#history-machines");
+    this.restoreHistoryButton = this.getElement("#restore-history");
     this.machineButtons = new Map();
     this.machineUiTimer = 0;
+    this.historyTimer = 0;
+    this.gameTime = 0;
+    this.historyOpen = false;
     this.hoveredMachineId = null;
     this.environment = new FactoryEnvironment();
     this.sound = new SoundManager(
@@ -1503,6 +1645,16 @@ class Game {
     this.getElement("#pause-game").addEventListener("click", () => this.pauseGame());
     this.getElement("#resume-game").addEventListener("click", () => this.resumeGame());
     this.getElement("#return-to-menu").addEventListener("click", () => this.returnToMenu());
+    this.getElement("#open-history").addEventListener("click", () => this.openHistory());
+    this.getElement("#close-history").addEventListener("click", () => this.closeHistory());
+    this.getElement("#resume-live").addEventListener("click", () => this.closeHistory());
+    this.restoreHistoryButton.addEventListener("click", () => this.restoreHistory());
+    this.historyEntries.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-history-id]");
+      if (button) {
+        this.selectHistoryEntry(Number(button.dataset.historyId));
+      }
+    });
     this.createMachineControls();
     this.canvas.addEventListener("pointerdown", () => {
       if (this.state === GameState.PLAYING) {
@@ -1564,7 +1716,7 @@ class Game {
         "aria-label",
         `${machine.name}: ${machine.status}, ${machine.metric}. Click to ${action}.`,
       );
-      control.button.disabled = this.state !== GameState.PLAYING;
+      control.button.disabled = this.state !== GameState.PLAYING || this.historyOpen;
       control.detail.textContent = `${machine.status} · ${machine.metric}`;
     }
 
@@ -1574,7 +1726,7 @@ class Game {
   }
 
   operateMachine(machineId, direction = 1) {
-    if (this.state !== GameState.PLAYING) {
+    if (this.state !== GameState.PLAYING || this.historyOpen) {
       return;
     }
     const machine = this.machineNetwork.byId.get(machineId);
@@ -1582,15 +1734,146 @@ class Game {
       throw new Error(`Unknown machine "${machineId}".`);
     }
 
+    const before = this.machineHistory.snapshot(this.machineNetwork, this.gameTime);
     if (machine.kind === "valve") {
       machine.rotate(direction);
     } else {
       machine.toggle();
     }
     this.machineNetwork.update(0);
+    const after = this.machineHistory.snapshot(this.machineNetwork, this.gameTime);
+    if (MachineHistory.machineChanged(before, after, machineId)) {
+      this.machineHistory.recordSnapshot(before, `BEFORE · ${machine.name}`);
+      this.machineHistory.recordSnapshot(after, `AFTER · ${machine.name}`);
+    }
     this.sound.play("select");
     this.refreshMachineControls();
     this.updateInteractionPrompt();
+  }
+
+  formatHistoryTime(seconds) {
+    const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
+    const remainder = Math.floor(seconds % 60).toString().padStart(2, "0");
+    return `${minutes}:${remainder}`;
+  }
+
+  openHistory() {
+    if (this.state !== GameState.PLAYING || this.historyOpen) {
+      return;
+    }
+    if (this.machineHistory.entries.length === 0) {
+      this.machineHistory.record(this.machineNetwork, this.gameTime, "OPERATION START");
+    }
+    this.historyOpen = true;
+    this.historyPanel.hidden = false;
+    this.interactionPrompt.hidden = true;
+    this.canvas.style.cursor = "";
+    this.renderHistory();
+    this.refreshMachineControls();
+    this.getElement("#close-history").focus();
+  }
+
+  closeHistory() {
+    if (!this.historyOpen) {
+      return;
+    }
+    const latestEntry = this.machineHistory.entries[this.machineHistory.entries.length - 1];
+    const liveSnapshot = this.machineHistory.snapshot(this.machineNetwork, this.gameTime);
+    if (!latestEntry ||
+      JSON.stringify(latestEntry.machines) !== JSON.stringify(liveSnapshot.machines)) {
+      this.machineHistory.recordSnapshot(liveSnapshot, "RETURN TO LIVE");
+    }
+    this.historyOpen = false;
+    this.historyPanel.hidden = true;
+    this.refreshMachineControls();
+    this.updateInteractionPrompt();
+    this.canvas.focus();
+  }
+
+  selectHistoryEntry(id) {
+    const entry = this.machineHistory.select(id);
+    this.renderHistory(entry);
+  }
+
+  renderHistory(selectedEntry = this.machineHistory.entries.find(
+    (entry) => entry.id === this.machineHistory.selectedId,
+  )) {
+    this.historyEntries.replaceChildren();
+    const entries = this.machineHistory.entries;
+    this.historySummary.textContent =
+      `${entries.length} SNAPSHOTS · AUTO CAPTURE EVERY 0.5 SEC · RESTORE TO BRANCH THE RECORD`;
+
+    for (const entry of [...entries].reverse()) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.className = "history-entry";
+      button.type = "button";
+      button.dataset.historyId = String(entry.id);
+      button.setAttribute("aria-pressed", String(entry.id === selectedEntry?.id));
+
+      const time = document.createElement("span");
+      time.className = "history-entry-time";
+      time.textContent = this.formatHistoryTime(entry.elapsedSeconds);
+      const label = document.createElement("span");
+      label.className = "history-entry-label";
+      label.textContent = entry.label;
+      button.append(time, label);
+      item.append(button);
+      this.historyEntries.append(item);
+    }
+
+    if (!selectedEntry) {
+      this.historySelectedTitle.textContent = "Select a snapshot";
+      this.historySelectedMeta.textContent = "Machine state details appear here.";
+      this.historyMachines.replaceChildren();
+      this.restoreHistoryButton.disabled = true;
+      return;
+    }
+
+    this.historySelectedTitle.textContent = selectedEntry.label;
+    this.historySelectedMeta.textContent =
+      `OPERATION TIME ${this.formatHistoryTime(selectedEntry.elapsedSeconds)} · ${selectedEntry.machines.length} MACHINES`;
+    this.historyMachines.replaceChildren();
+    for (const machine of selectedEntry.machines) {
+      const row = document.createElement("div");
+      row.className = "history-machine-row";
+      const name = document.createElement("strong");
+      name.textContent = machine.name;
+      const details = document.createElement("span");
+      const values = [
+        machine.state,
+        `POS ${Math.round(machine.position.x)}, ${Math.round(machine.position.y)}`,
+        `ROT ${Math.round(machine.rotation * 180 / Math.PI)}°`,
+        `PRESS ${Math.round(machine.pressure)} PSI`,
+        `IN ${Math.round(machine.inputPressure)} / OUT ${Math.round(machine.outputPressure)} PSI`,
+      ];
+      if (machine.kind === "valve") {
+        values.push(`VALVE ${machine.valvePosition * 45}°`);
+      }
+      if (machine.rpm !== null) {
+        values.push(`${Math.round(machine.rpm)} RPM`);
+      }
+      if (machine.powerOutput !== null) {
+        values.push(`${Math.round(machine.powerOutput)} KW`);
+      }
+      details.textContent = `${machine.activation ? "ON" : "OFF"} · ${values.join(" · ")}`;
+      row.append(name, details);
+      this.historyMachines.append(row);
+    }
+    this.restoreHistoryButton.disabled = false;
+  }
+
+  restoreHistory() {
+    if (!this.historyOpen || this.machineHistory.selectedId === null) {
+      return;
+    }
+    const entry = this.machineHistory.select(this.machineHistory.selectedId);
+    this.machineNetwork.restoreSnapshot(entry.machines);
+    this.machineHistory.branchFrom(entry.id);
+    this.gameTime = entry.elapsedSeconds;
+    this.historyTimer = 0;
+    this.refreshMachineControls();
+    this.closeHistory();
   }
 
   getCanvasPoint(event) {
@@ -1658,11 +1941,21 @@ class Game {
     this.lastFrameTime = time;
 
     this.handleStateInput();
-    this.environment.update(deltaSeconds);
-    if (this.state === GameState.PLAYING) {
+    if (!this.historyOpen) {
+      this.environment.update(deltaSeconds);
+    }
+    if (this.state === GameState.PLAYING && !this.historyOpen) {
+      this.gameTime += deltaSeconds;
+      this.historyTimer += deltaSeconds;
       this.machineNetwork.update(deltaSeconds);
       this.objects.update(deltaSeconds, this.input);
       this.updateInteractionPrompt();
+      if (this.machineHistory.entries.length === 0) {
+        this.machineHistory.record(this.machineNetwork, this.gameTime, "OPERATION START");
+      } else if (this.historyTimer >= 0.5) {
+        this.historyTimer %= 0.5;
+        this.machineHistory.record(this.machineNetwork, this.gameTime, "PERIODIC RECORD");
+      }
       this.machineUiTimer += deltaSeconds;
       if (this.machineUiTimer >= 0.18) {
         this.machineUiTimer = 0;
@@ -1676,12 +1969,22 @@ class Game {
   }
 
   handleStateInput() {
+    if (this.historyOpen) {
+      if (this.input.wasPressed("Escape", "KeyH")) {
+        this.closeHistory();
+      }
+      return;
+    }
     if (this.state === GameState.MENU &&
       this.input.wasPressed("Enter", "Space") &&
       !this.input.isControlFocused()) {
       this.startGame();
     } else if (this.state === GameState.PLAYING && this.input.wasPressed("Escape")) {
       this.pauseGame();
+    } else if (this.state === GameState.PLAYING &&
+      this.input.wasPressed("KeyH") &&
+      !this.input.isControlFocused()) {
+      this.openHistory();
     } else if (this.state === GameState.PLAYING &&
       this.input.wasPressed("KeyQ") &&
       !this.input.isControlFocused()) {
@@ -1756,6 +2059,11 @@ class Game {
 
   startGame() {
     this.machineNetwork.reset();
+    this.machineHistory.reset();
+    this.historyTimer = 0;
+    this.gameTime = 0;
+    this.historyOpen = false;
+    this.historyPanel.hidden = true;
     this.objects.clear();
     this.objects.add(new Player(
       GAME_WIDTH / 2,
@@ -1802,6 +2110,9 @@ class Game {
 
   returnToMenu() {
     this.state = GameState.MENU;
+    this.historyOpen = false;
+    this.historyPanel.hidden = true;
+    this.machineHistory.reset();
     this.objects.clear();
     this.machineNetwork.reset();
     this.hoveredMachineId = null;

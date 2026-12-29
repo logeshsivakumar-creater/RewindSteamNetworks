@@ -24,7 +24,7 @@
           id="game-canvas"
           width="960"
           height="600"
-          aria-label="Game field. Move with arrow keys or WASD, jump with Space, use E near machines, turn nearby valves with Q and E, click to operate machines, and use right-click or the mouse wheel to reverse valve rotation."
+          aria-label="Game field. Move with arrow keys or WASD, jump with Space, use E near machines, turn nearby valves with Q and E, press H to inspect machine history, click to operate machines, and use right-click or the mouse wheel to reverse valve rotation."
           tabindex="0"
         >
           Your browser does not support the HTML5 canvas.
@@ -43,7 +43,7 @@
 
             <div class="field-notes">
               <span class="note-icon" aria-hidden="true">01</span>
-              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br><kbd>E</kbd> interacts · <kbd>Q</kbd>/<kbd>E</kbd> turn nearby valves.<br>Click to operate; right-click or wheel reverses valve rotation.</p>
+              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br><kbd>E</kbd> interacts · <kbd>Q</kbd>/<kbd>E</kbd> turn nearby valves.<br><kbd>H</kbd> machine history · Click to operate; right-click or wheel reverses valve rotation.</p>
             </div>
           </section>
 
@@ -97,7 +97,10 @@
 
         <div class="game-hud" id="game-hud" hidden>
           <div class="hud-mission"><span class="hud-overline">ACTIVE OPERATION</span><strong id="hud-level">THE FOUNDRY</strong></div>
-          <button class="hud-pause" id="pause-game" type="button" aria-label="Pause game">Ⅱ <span>PAUSE</span></button>
+          <div class="hud-actions">
+            <button class="hud-history" id="open-history" type="button" aria-label="Open machine history">↶ <span>HISTORY</span></button>
+            <button class="hud-pause" id="pause-game" type="button" aria-label="Pause game">Ⅱ <span>PAUSE</span></button>
+          </div>
         </div>
 
         <aside class="machine-dock" id="machine-dock" aria-label="Machine network controls" hidden>
@@ -109,6 +112,35 @@
         </aside>
 
         <p class="interaction-prompt" id="interaction-prompt" role="status" aria-live="polite" hidden></p>
+
+        <section class="history-overlay" id="history-panel" hidden>
+          <div class="history-window" role="dialog" aria-modal="true" aria-labelledby="history-title">
+            <header class="history-header">
+              <div>
+                <p class="console-kicker">REWIND INDUSTRIES · FLIGHT RECORDER</p>
+                <h2 id="history-title">MACHINE HISTORY</h2>
+              </div>
+              <button class="history-close" id="close-history" type="button" aria-label="Close machine history">×</button>
+            </header>
+            <p class="history-summary" id="history-summary" aria-live="polite">Snapshots record machine position, rotation, activation, valves, and pressure.</p>
+            <div class="history-content">
+              <nav class="history-timeline" aria-label="Recorded machine states">
+                <ol id="history-entries"></ol>
+              </nav>
+              <section class="history-inspector" aria-label="Selected snapshot details">
+                <div class="history-selection">
+                  <h3 id="history-selected-title">Select a snapshot</h3>
+                  <p id="history-selected-meta">Machine state details appear here.</p>
+                </div>
+                <div class="history-machine-list" id="history-machines"></div>
+              </section>
+            </div>
+            <footer class="history-actions">
+              <button class="history-restore" id="restore-history" type="button">RESTORE SNAPSHOT</button>
+              <button class="history-return" id="resume-live" type="button">RETURN TO LIVE</button>
+            </footer>
+          </div>
+        </section>
 
         <section class="pause-screen" id="pause-screen" aria-label="Game paused" hidden>
           <p class="console-kicker">OPERATION ON HOLD</p>
