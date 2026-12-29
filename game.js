@@ -517,6 +517,8 @@ class BoilerMachine extends NetworkMachine {
   constructor(options) {
     super({ ...options, kind: "boiler" });
     this.thermalLoad = 0.76;
+    this.temperature = 176;
+    this.overheating = false;
     this.pressureCapacity = 3.2;
     this.pressure = this.thermalLoad * 92;
     this.outputPressure = this.pressure;
@@ -525,6 +527,9 @@ class BoilerMachine extends NetworkMachine {
   update(deltaSeconds) {
     this.thermalLoad += ((this.enabled ? 1 : 0) - this.thermalLoad) *
       Math.min(1, deltaSeconds * 0.24);
+    const targetTemperature = this.enabled ? 170 + this.thermalLoad * 95 : 140;
+    this.temperature += (targetTemperature - this.temperature) *
+      Math.min(1, deltaSeconds * 0.18);
     const generationRate = this.enabled ? 2.2 + this.thermalLoad * 2.8 : 0;
     this.pressure = Math.max(0, Math.min(
       MAX_STEAM_PRESSURE,
@@ -535,6 +540,9 @@ class BoilerMachine extends NetworkMachine {
   }
 
   get status() {
+    if (this.overheating) {
+      return "OVERHEATING";
+    }
     if (!this.enabled) {
       return "OFFLINE";
     }
@@ -828,6 +836,65 @@ class MachineNetwork {
         active: false,
       },
     ];
+    this.incidents = [
+      {
+        id: "pressure-spike",
+        name: "PRESSURE SPIKE",
+        type: "pressure-spike",
+        machineId: "pipe-header",
+        levels: ["switchyard"],
+        period: 24,
+        start: 8,
+        duration: 4,
+        spike: 24,
+        active: false,
+      },
+      {
+        id: "crossfeed-leak",
+        name: "PIPE BURST",
+        type: "pressure-leak",
+        machineId: "pipe-crossfeed",
+        levels: ["switchyard"],
+        period: 30,
+        start: 13,
+        duration: 5,
+        leakRate: 5.5,
+        active: false,
+      },
+      {
+        id: "boiler-overheat",
+        name: "BOILER OVERHEAT",
+        type: "boiler-overheat",
+        machineId: "boiler-central",
+        levels: ["switchyard"],
+        period: 32,
+        start: 16,
+        duration: 6,
+        active: false,
+      },
+      {
+        id: "generator-failure",
+        name: "GENERATOR TRIP",
+        type: "machine-failure",
+        machineId: "steam-generator",
+        levels: ["boiler", "switchyard"],
+        period: 36,
+        start: 20,
+        duration: 5,
+        active: false,
+      },
+      {
+        id: "turbine-failure",
+        name: "TURBINE INTERLOCK",
+        type: "machine-failure",
+        machineId: "output-turbine",
+        levels: ["switchyard"],
+        period: 28,
+        start: 18,
+        duration: 4,
+        active: false,
+      },
+    ];
     this.hazardBlockerCollider = this.hazards.find(
       (hazard) => hazard.id === "moving-blocker",
     ).collider;
@@ -920,6 +987,9 @@ class MachineNetwork {
     ];
     this.hazardTime = 0;
     this.updateHazards(0);
+    for (const incident of this.incidents) {
+      incident.active = false;
+    }
   }
 
   configureSwitchyard() {
@@ -1062,6 +1132,11 @@ class MachineNetwork {
           (hazard.active && hazard.type === "pressure-leak" &&
             hazard.machineId === machine.id ? hazard.leakRate : 0),
         0,
+      ) + this.incidents.reduce(
+        (rate, incident) => rate +
+          (incident.active && incident.type === "pressure-leak" &&
+            incident.machineId === machine.id ? incident.leakRate : 0),
+        0,
       );
       machine.pressure = Math.max(
         0,
@@ -1072,7 +1147,13 @@ class MachineNetwork {
       );
       const incoming = incomingPressure.get(machine.id);
       const input = incoming.flow > 0 ? incoming.weighted / incoming.flow : 0;
-      machine.update(deltaSeconds, input);
+      if (machine.failed) {
+        machine.outputPressure = 0;
+        machine.rpm = 0;
+        machine.powerOutput = 0;
+      } else {
+        machine.update(deltaSeconds, input);
+      }
     }
   }
 
@@ -1087,6 +1168,14 @@ class MachineNetwork {
         hazard.active = false;
         if (hazard.collider) {
           hazard.collider.active = false;
+        }
+      }
+      for (const incident of this.incidents) {
+        incident.active = false;
+        const target = this.byId.get(incident.machineId);
+        if (target) {
+          target.failed = false;
+          target.overheating = false;
         }
       }
       return;
@@ -1151,6 +1240,54 @@ class MachineNetwork {
         }
       }
     }
+
+    for (const incident of this.incidents) {
+      if (incident.levels && !incident.levels.includes(this.levelId)) {
+        incident.active = false;
+        continue;
+      }
+      const phase = this.hazardTime % incident.period;
+      incident.active = phase >= incident.start &&
+        phase < incident.start + incident.duration;
+      const target = this.byId.get(incident.machineId);
+      if (!target) {
+        continue;
+      }
+
+      if (incident.type === "pressure-leak") {
+        if (incident.active) {
+          target.pressure = Math.max(
+            0,
+            target.pressure - incident.leakRate * deltaSeconds,
+          );
+        }
+      } else if (incident.type === "pressure-spike") {
+        if (incident.active) {
+          target.pressure = Math.min(
+            MAX_STEAM_PRESSURE,
+            target.pressure + incident.spike * deltaSeconds,
+          );
+        }
+      } else if (incident.type === "boiler-overheat") {
+        target.overheating = incident.active;
+        if (incident.active) {
+          target.temperature = Math.max(target.temperature, 260);
+          target.pressure = Math.max(
+            0,
+            target.pressure - 2.5 * deltaSeconds,
+          );
+        }
+      } else if (incident.type === "machine-failure") {
+        target.failed = incident.active;
+        if (incident.active) {
+          target.outputPressure = 0;
+        }
+      }
+
+      if (incident.active) {
+        target.hazardWarnings.push(incident.name);
+      }
+    }
   }
 
   isHazardConnectionBlocked(connection) {
@@ -1193,6 +1330,9 @@ class MachineNetwork {
       return false;
     }
     for (const machine of [source, target]) {
+      if (machine.failed) {
+        return false;
+      }
       if (machine.kind === "pressure-pipe" && !machine.enabled) {
         return false;
       }
@@ -1263,7 +1403,10 @@ class MachineNetwork {
       totalMachines: this.machines.length,
       isolatedMachines,
       pressureWarnings,
-      activeHazards: this.hazards.filter((hazard) => hazard.active),
+      activeHazards: [
+        ...this.hazards.filter((hazard) => hazard.active),
+        ...this.incidents.filter((incident) => incident.active),
+      ],
       isSafe: connected.size === this.machines.length && pressureWarnings.length === 0,
     };
   }
@@ -1380,6 +1523,10 @@ class MachineNetwork {
     machine.x = state.position.x;
     machine.y = state.position.y;
     machine.enabled = state.activation;
+    machine.failed = false;
+    if (machine.kind === "boiler") {
+      machine.overheating = false;
+    }
     machine.inputPressure = state.inputPressure;
     machine.outputPressure = state.outputPressure;
     if ("angle" in machine) {
@@ -1428,6 +1575,7 @@ class MachineHistory {
       position: { x: machine.x, y: machine.y },
       rotation: typeof machine.angle === "number" ? machine.angle : 0,
       activation: machine.enabled,
+      failed: Boolean(machine.failed),
       state: machine.status,
       pressure: typeof machine.pressure === "number"
         ? machine.pressure
