@@ -250,6 +250,280 @@ class Player extends GameObject {
   }
 }
 
+class NetworkMachine {
+  constructor({ id, name, kind, x, y, hitRadius, enabled = true }) {
+    this.id = id;
+    this.name = name;
+    this.kind = kind;
+    this.x = x;
+    this.y = y;
+    this.hitRadius = hitRadius;
+    this.enabled = enabled;
+    this.inputPressure = 0;
+    this.outputPressure = 0;
+  }
+
+  toggle() {
+    this.enabled = !this.enabled;
+  }
+
+  get isOperating() {
+    return this.enabled && this.outputPressure > 6;
+  }
+
+  get stateCode() {
+    if (!this.enabled) {
+      return "off";
+    }
+    return this.isOperating ? "active" : "standby";
+  }
+
+  get status() {
+    if (!this.enabled) {
+      return "OFF";
+    }
+    return this.isOperating ? "RUNNING" : "STANDBY";
+  }
+
+  get metric() {
+    return `${Math.round(this.outputPressure)} PSI`;
+  }
+
+  update(_deltaSeconds, inputPressure) {
+    this.inputPressure = inputPressure;
+    this.outputPressure = this.enabled ? inputPressure : 0;
+  }
+}
+
+class BoilerMachine extends NetworkMachine {
+  constructor(options) {
+    super({ ...options, kind: "boiler" });
+    this.thermalLoad = 0.76;
+    this.pressure = this.thermalLoad * 92;
+    this.outputPressure = this.pressure;
+  }
+
+  update(deltaSeconds) {
+    this.thermalLoad += ((this.enabled ? 1 : 0) - this.thermalLoad) *
+      Math.min(1, deltaSeconds * 0.24);
+    this.pressure = this.thermalLoad * 92;
+    this.inputPressure = 0;
+    this.outputPressure = this.enabled ? this.pressure : 0;
+  }
+
+  get status() {
+    if (!this.enabled) {
+      return "OFFLINE";
+    }
+    return this.pressure > 68 ? "PRESSURIZED" : "BUILDING";
+  }
+
+  get metric() {
+    return `${Math.round(this.enabled ? this.pressure : 0)} PSI`;
+  }
+}
+
+class PressureValve extends NetworkMachine {
+  constructor(options) {
+    super({ ...options, kind: "valve", enabled: false });
+    this.angle = 0;
+  }
+
+  update(deltaSeconds, inputPressure) {
+    this.inputPressure = inputPressure;
+    this.outputPressure = this.enabled ? inputPressure * 0.94 : 0;
+    const targetAngle = this.enabled ? Math.PI / 3 : 0;
+    this.angle += (targetAngle - this.angle) * Math.min(1, deltaSeconds * 4);
+  }
+
+  get status() {
+    return this.enabled
+      ? this.outputPressure > 6 ? "OPEN · FLOWING" : "OPEN · NO FEED"
+      : "CLOSED";
+  }
+}
+
+class PressurePipe extends NetworkMachine {
+  constructor(options) {
+    super({ ...options, kind: "pressure-pipe" });
+  }
+
+  get status() {
+    if (!this.enabled) {
+      return "ISOLATED";
+    }
+    return this.outputPressure > 6 ? "FLOWING" : "NO FEED";
+  }
+}
+
+class GearTrain extends NetworkMachine {
+  constructor(options) {
+    super({ ...options, kind: "gear-train" });
+    this.angle = 0;
+    this.rpm = 0;
+  }
+
+  update(deltaSeconds, inputPressure) {
+    this.inputPressure = inputPressure;
+    this.outputPressure = this.enabled ? inputPressure * 0.92 : 0;
+    this.rpm = this.outputPressure > 6 ? this.outputPressure * 1.05 : 0;
+    this.angle = (this.angle + this.rpm * Math.PI / 30 * deltaSeconds) % (Math.PI * 2);
+  }
+
+  get status() {
+    if (!this.enabled) {
+      return "LOCKED";
+    }
+    return this.rpm > 1 ? "MESH ENGAGED" : "AWAITING STEAM";
+  }
+
+  get metric() {
+    return `${Math.round(this.rpm)} RPM`;
+  }
+}
+
+class SteamGenerator extends NetworkMachine {
+  constructor(options) {
+    super({ ...options, kind: "steam-generator" });
+    this.angle = 0;
+    this.powerOutput = 0;
+  }
+
+  update(deltaSeconds, inputPressure) {
+    this.inputPressure = inputPressure;
+    this.outputPressure = this.enabled ? inputPressure * 0.74 : 0;
+    this.powerOutput = this.enabled && inputPressure > 6 ? inputPressure * 0.78 : 0;
+    this.angle = (this.angle + this.powerOutput * deltaSeconds * 0.035) % (Math.PI * 2);
+  }
+
+  get status() {
+    if (!this.enabled) {
+      return "OFFLINE";
+    }
+    return this.powerOutput > 5 ? "GENERATING" : "AWAITING STEAM";
+  }
+
+  get metric() {
+    return `${Math.round(this.powerOutput)} KW`;
+  }
+}
+
+class OutputTurbine extends NetworkMachine {
+  constructor(options) {
+    super({ ...options, kind: "output-turbine" });
+    this.angle = 0;
+    this.rpm = 0;
+    this.powerOutput = 0;
+  }
+
+  update(deltaSeconds, inputPressure) {
+    this.inputPressure = inputPressure;
+    this.outputPressure = this.enabled ? inputPressure * 0.96 : 0;
+    this.rpm = this.outputPressure > 6 ? this.outputPressure * 1.25 : 0;
+    this.powerOutput = this.rpm > 0 ? this.rpm * 0.62 : 0;
+    this.angle = (this.angle + this.rpm * Math.PI / 30 * deltaSeconds) % (Math.PI * 2);
+  }
+
+  get status() {
+    if (!this.enabled) {
+      return "OFFLINE";
+    }
+    return this.powerOutput > 5 ? "DELIVERING" : "AWAITING STEAM";
+  }
+
+  get metric() {
+    return `${Math.round(this.powerOutput)} KW`;
+  }
+}
+
+class MachineNetwork {
+  constructor() {
+    this.connections = [
+      { from: "boiler-west", to: "pipe-intake", efficiency: 1 },
+      { from: "pipe-intake", to: "valve-west", efficiency: 1 },
+      { from: "valve-west", to: "pipe-drive", efficiency: 1 },
+      { from: "pipe-drive", to: "gear-train", efficiency: 1 },
+      { from: "gear-train", to: "pipe-generator", efficiency: 1 },
+      { from: "pipe-generator", to: "steam-generator", efficiency: 1 },
+      { from: "steam-generator", to: "pipe-output", efficiency: 1 },
+      { from: "pipe-output", to: "valve-east", efficiency: 1 },
+      { from: "boiler-east", to: "pipe-bypass", efficiency: 1 },
+      { from: "pipe-bypass", to: "valve-east", efficiency: 0.7 },
+      { from: "valve-east", to: "pipe-turbine", efficiency: 1 },
+      { from: "pipe-turbine", to: "output-turbine", efficiency: 1 },
+    ];
+    this.reset();
+  }
+
+  reset() {
+    this.machines = [
+      new BoilerMachine({
+        id: "boiler-west", name: "BOILER A", x: 215, y: 334, hitRadius: 80,
+      }),
+      new BoilerMachine({
+        id: "boiler-east", name: "BOILER B", x: 825, y: 334, hitRadius: 82,
+      }),
+      new PressurePipe({
+        id: "pipe-intake", name: "INTAKE PIPE", x: 342, y: 394, hitRadius: 16,
+      }),
+      new PressureValve({
+        id: "valve-west", name: "INTAKE VALVE", x: 386, y: 391, hitRadius: 28,
+      }),
+      new PressurePipe({
+        id: "pipe-drive", name: "DRIVE PIPE", x: 432, y: 380, hitRadius: 14,
+      }),
+      new GearTrain({
+        id: "gear-train", name: "GEAR TRAIN", x: 496, y: 349, hitRadius: 42,
+      }),
+      new PressurePipe({
+        id: "pipe-generator", name: "GENERATOR PIPE", x: 549, y: 350, hitRadius: 13,
+      }),
+      new SteamGenerator({
+        id: "steam-generator", name: "STEAM GEN", x: 605, y: 350, hitRadius: 34,
+      }),
+      new PressurePipe({
+        id: "pipe-output", name: "OUTPUT PIPE", x: 651, y: 370, hitRadius: 12,
+      }),
+      new PressurePipe({
+        id: "pipe-bypass", name: "BYPASS PIPE", x: 741, y: 400, hitRadius: 15,
+      }),
+      new PressureValve({
+        id: "valve-east", name: "OUTPUT VALVE", x: 696, y: 386, hitRadius: 26,
+      }),
+      new PressurePipe({
+        id: "pipe-turbine", name: "TURBINE PIPE", x: 696, y: 357, hitRadius: 12,
+      }),
+      new OutputTurbine({
+        id: "output-turbine", name: "TURBINE", x: 682, y: 340, hitRadius: 36,
+      }),
+    ];
+    this.byId = new Map(this.machines.map((machine) => [machine.id, machine]));
+  }
+
+  update(deltaSeconds) {
+    for (const machine of this.machines) {
+      const inputPressure = this.connections.reduce((pressure, connection) => {
+        if (connection.to !== machine.id) {
+          return pressure;
+        }
+        return pressure +
+          this.byId.get(connection.from).outputPressure * connection.efficiency;
+      }, 0);
+      machine.update(deltaSeconds, Math.min(100, inputPressure));
+    }
+  }
+
+  hitTest(x, y) {
+    return this.machines
+      .map((machine) => ({
+        machine,
+        distance: Math.hypot(x - machine.x, y - machine.y),
+      }))
+      .filter(({ machine, distance }) => distance <= machine.hitRadius)
+      .sort((left, right) => left.distance - right.distance)[0]?.machine ?? null;
+  }
+}
+
 class FactoryEnvironment {
   constructor() {
     this.time = 0;
@@ -285,7 +559,7 @@ class FactoryEnvironment {
     });
   }
 
-  render(context) {
+  render(context, network, hoveredMachineId) {
     this.drawRoom(context);
     this.drawMasonry(context);
     this.drawSupports(context);
@@ -296,13 +570,20 @@ class FactoryEnvironment {
     this.drawPipe(context, [[960, 118], [822, 118], [822, 218]], 18);
     this.drawPipe(context, [[0, 352], [132, 352], [132, 394], [354, 394]], 14);
     this.drawPipe(context, [[960, 357], [855, 357], [855, 400], [698, 400]], 14);
-    this.drawBoiler(context, 128, 229, 174, 207, 0.9);
-    this.drawBoiler(context, 410, 267, 137, 169, 0.65);
-    this.drawBoiler(context, 730, 232, 191, 204, 1.1);
+    this.drawPipe(context, [[354, 394], [386, 394], [440, 394], [440, 370], [454, 370]], 10);
+    this.drawPipe(context, [[536, 350], [563, 350]], 10);
+    this.drawPipe(context, [[644, 350], [661, 350], [661, 386], [696, 386]], 11);
+    this.drawPressureFlow(context, network);
+    this.drawBoiler(context, 128, 229, 174, 207, network.byId.get("boiler-west"));
+    this.drawBoiler(context, 730, 232, 191, 204, network.byId.get("boiler-east"));
+    this.drawSteamGenerator(context, network.byId.get("steam-generator"));
+    this.drawTurbine(context, network.byId.get("output-turbine"));
     this.drawSteam(context);
-    this.drawMechanisms(context);
+    this.drawMechanisms(context, network);
     this.drawWalkways(context);
     this.drawForegroundPipes(context);
+    this.drawNetworkIndicators(context, network);
+    this.drawInteractionHighlight(context, network.byId.get(hoveredMachineId));
   }
 
   drawRoom(context) {
@@ -481,7 +762,7 @@ class FactoryEnvironment {
     }
   }
 
-  drawBoiler(context, x, y, width, height, intensity) {
+  drawBoiler(context, x, y, width, height, machine) {
     context.save();
     context.shadowColor = "rgb(0 0 0 / 70%)";
     context.shadowBlur = 16;
@@ -539,11 +820,11 @@ class FactoryEnvironment {
       }
     }
 
-    this.drawGauge(context, x + width / 2, y + 58, width > 165 ? 25 : 21, intensity);
+    this.drawGauge(context, x + width / 2, y + 58, 25, machine.pressure / 92);
 
     const fireX = x + width / 2;
     const fireY = y + height - 64;
-    const pulse = 0.78 + Math.sin(this.time * 5 + x) * 0.15;
+    const pulse = machine.enabled ? 0.78 + Math.sin(this.time * 5 + x) * 0.15 : 0.12;
     const fireGlow = context.createRadialGradient(fireX, fireY, 1, fireX, fireY, width * 0.27);
     fireGlow.addColorStop(0, `rgba(255, 178, 76, ${0.46 * pulse})`);
     fireGlow.addColorStop(0.45, `rgba(208, 91, 29, ${0.25 * pulse})`);
@@ -568,7 +849,207 @@ class FactoryEnvironment {
     context.fillStyle = "#9c906f";
     context.font = "7px monospace";
     context.textAlign = "center";
-    context.fillText(width > 165 ? "PRESSURE / 07" : "STEAM / 03", x + width / 2, y + height - 34);
+    context.fillText(machine.name, x + width / 2, y + height - 34);
+    context.beginPath();
+    context.arc(x + width - 18, y + 18, 3.2, 0, Math.PI * 2);
+    context.fillStyle = machine.enabled ? "#a4bf70" : "#984f3c";
+    context.shadowColor = context.fillStyle;
+    context.shadowBlur = machine.enabled ? 8 : 2;
+    context.fill();
+    context.shadowBlur = 0;
+    context.restore();
+  }
+
+  drawSteamGenerator(context, machine) {
+    const x = 566;
+    const y = 287;
+    const width = 77;
+    const height = 145;
+    const housing = context.createLinearGradient(x, y, x + width, y);
+    housing.addColorStop(0, "#171c1a");
+    housing.addColorStop(0.24, "#676a60");
+    housing.addColorStop(0.49, "#353b37");
+    housing.addColorStop(0.78, "#77766b");
+    housing.addColorStop(1, "#1a1f1d");
+    context.fillStyle = housing;
+    context.strokeStyle = "#141917";
+    context.lineWidth = 4;
+    context.beginPath();
+    context.roundRect(x, y, width, height, 12);
+    context.fill();
+    context.stroke();
+
+    for (let rib = 0; rib < 5; rib += 1) {
+      const ribX = x + 8 + rib * 4;
+      context.fillStyle = "rgb(16 20 18 / 48%)";
+      context.fillRect(ribX, y + 16, 2, 38);
+      context.fillStyle = "rgb(231 221 193 / 18%)";
+      context.fillRect(ribX + 2, y + 16, 1, 38);
+    }
+
+    const centerX = x + width / 2;
+    const centerY = y + 81;
+    context.beginPath();
+    context.arc(centerX, centerY, 28, 0, Math.PI * 2);
+    context.fillStyle = "#151a18";
+    context.fill();
+    context.strokeStyle = "#b28b53";
+    context.lineWidth = 3;
+    context.stroke();
+    context.save();
+    context.translate(centerX, centerY);
+    context.rotate(machine.angle);
+    for (let coil = 0; coil < 8; coil += 1) {
+      context.rotate(Math.PI / 4);
+      context.fillStyle = machine.enabled ? "#c39a5d" : "#5c5b50";
+      context.fillRect(4, -2, 17, 4);
+      context.strokeStyle = "rgb(238 204 143 / 50%)";
+      context.lineWidth = 1;
+      context.strokeRect(4, -2, 17, 4);
+    }
+    context.beginPath();
+    context.arc(0, 0, 7, 0, Math.PI * 2);
+    context.fillStyle = "#d1b479";
+    context.fill();
+    context.restore();
+
+    context.fillStyle = "#b9ad91";
+    context.font = "7px monospace";
+    context.textAlign = "center";
+    context.fillText("STEAM DYNAMO", centerX, y + 126);
+    this.drawStatusLamp(context, x + width - 11, y + 13, machine.isOperating);
+  }
+
+  drawTurbine(context, machine) {
+    const x = 650;
+    const y = 296;
+    const width = 72;
+    const height = 134;
+    const caseMetal = context.createLinearGradient(x, y, x + width, y);
+    caseMetal.addColorStop(0, "#181d1b");
+    caseMetal.addColorStop(0.2, "#686b61");
+    caseMetal.addColorStop(0.55, "#303632");
+    caseMetal.addColorStop(0.82, "#7b796e");
+    caseMetal.addColorStop(1, "#171c1a");
+    context.fillStyle = caseMetal;
+    context.strokeStyle = "#111514";
+    context.lineWidth = 4;
+    context.beginPath();
+    context.roundRect(x, y, width, height, [15, 15, 5, 5]);
+    context.fill();
+    context.stroke();
+
+    const centerX = x + width / 2;
+    const centerY = y + 57;
+    context.beginPath();
+    context.arc(centerX, centerY, 31, 0, Math.PI * 2);
+    context.fillStyle = "#171b19";
+    context.fill();
+    context.strokeStyle = "#958365";
+    context.lineWidth = 3;
+    context.stroke();
+    context.save();
+    context.translate(centerX, centerY);
+    context.rotate(machine.angle);
+    for (let blade = 0; blade < 6; blade += 1) {
+      context.rotate(Math.PI / 3);
+      context.beginPath();
+      context.moveTo(5, -4);
+      context.quadraticCurveTo(25, -13, 23, -2);
+      context.lineTo(7, 4);
+      context.closePath();
+      context.fillStyle = machine.isOperating ? "#c8a05e" : "#696657";
+      context.fill();
+    }
+    context.beginPath();
+    context.arc(0, 0, 7, 0, Math.PI * 2);
+    context.fillStyle = "#d0b77e";
+    context.fill();
+    context.restore();
+
+    context.fillStyle = "#b9ad91";
+    context.font = "7px monospace";
+    context.textAlign = "center";
+    context.fillText("OUTPUT / KW", centerX, y + 108);
+    this.drawStatusLamp(context, x + width - 11, y + 13, machine.isOperating);
+  }
+
+  drawStatusLamp(context, x, y, active) {
+    context.beginPath();
+    context.arc(x, y, 3, 0, Math.PI * 2);
+    context.fillStyle = active ? "#a7c77b" : "#975240";
+    context.shadowColor = context.fillStyle;
+    context.shadowBlur = active ? 9 : 2;
+    context.fill();
+    context.shadowBlur = 0;
+  }
+
+  drawPressureFlow(context, network) {
+    const routes = [
+      { machine: "pipe-intake", points: [[302, 394], [354, 394], [386, 391]] },
+      { machine: "pipe-drive", points: [[386, 391], [440, 391], [440, 370], [496, 370]] },
+      { machine: "pipe-generator", points: [[496, 349], [536, 349], [563, 350]] },
+      { machine: "pipe-output", points: [[605, 350], [644, 350], [661, 350], [661, 386], [696, 386]] },
+      { machine: "pipe-bypass", points: [[730, 400], [696, 386]] },
+      { machine: "pipe-turbine", points: [[696, 386], [696, 340], [682, 340]] },
+    ];
+
+    context.save();
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.setLineDash([3, 14]);
+    context.lineDashOffset = -this.time * 36;
+    for (const route of routes) {
+      const machine = network.byId.get(route.machine);
+      if (machine.outputPressure < 3) {
+        continue;
+      }
+      context.beginPath();
+      context.moveTo(route.points[0][0], route.points[0][1]);
+      for (let index = 1; index < route.points.length; index += 1) {
+        context.lineTo(route.points[index][0], route.points[index][1]);
+      }
+      context.strokeStyle = `rgba(238, 178, 89, ${Math.min(0.9, machine.outputPressure / 110)})`;
+      context.lineWidth = 3;
+      context.shadowColor = "#e3a342";
+      context.shadowBlur = 8;
+      context.stroke();
+    }
+    context.restore();
+  }
+
+  drawNetworkIndicators(context, network) {
+    const indicators = [
+      { id: "pipe-intake", x: 342, y: 394 },
+      { id: "pipe-drive", x: 432, y: 380 },
+      { id: "pipe-generator", x: 549, y: 350 },
+      { id: "pipe-output", x: 651, y: 370 },
+      { id: "pipe-bypass", x: 741, y: 400 },
+      { id: "pipe-turbine", x: 696, y: 357 },
+    ];
+    for (const indicator of indicators) {
+      const machine = network.byId.get(indicator.id);
+      this.drawStatusLamp(context, indicator.x, indicator.y, machine.isOperating);
+    }
+  }
+
+  drawInteractionHighlight(context, machine) {
+    if (!machine) {
+      return;
+    }
+    const radius = machine.kind === "boiler" ? 45 : Math.min(machine.hitRadius, 32);
+    context.save();
+    context.beginPath();
+    context.arc(machine.x, machine.y, radius, 0, Math.PI * 2);
+    context.strokeStyle = "rgb(241 192 110 / 88%)";
+    context.lineWidth = 2;
+    context.setLineDash([5, 5]);
+    context.stroke();
+    context.setLineDash([]);
+    context.fillStyle = "rgb(18 21 19 / 90%)";
+    context.font = "9px monospace";
+    context.textAlign = "center";
+    context.fillText(machine.name, machine.x, machine.y - radius - 8);
     context.restore();
   }
 
@@ -686,16 +1167,16 @@ class FactoryEnvironment {
     context.restore();
   }
 
-  drawValve(context, x, y, radius, rotation) {
+  drawValve(context, x, y, radius, rotation, isOpen) {
     context.save();
     context.translate(x, y);
     context.rotate(rotation);
-    context.strokeStyle = "#9c8b69";
+    context.strokeStyle = isOpen ? "#d4ad6d" : "#726b58";
     context.lineWidth = 3;
     context.beginPath();
     context.arc(0, 0, radius, 0, Math.PI * 2);
     context.stroke();
-    context.strokeStyle = "#504f46";
+    context.strokeStyle = isOpen ? "#8c754f" : "#42453e";
     context.lineWidth = 2;
     for (let spoke = 0; spoke < 6; spoke += 1) {
       const angle = spoke * Math.PI / 3;
@@ -706,19 +1187,22 @@ class FactoryEnvironment {
     }
     context.beginPath();
     context.arc(0, 0, 4, 0, Math.PI * 2);
-    context.fillStyle = "#c6a469";
+    context.fillStyle = isOpen ? "#e1b56c" : "#92805d";
     context.fill();
     context.restore();
   }
 
-  drawMechanisms(context) {
-    this.drawGear(context, 496, 349, 43, 12, this.time * 0.12);
-    this.drawGear(context, 454, 390, 23, 10, -this.time * 0.2);
-    this.drawGear(context, 555, 391, 20, 10, -this.time * 0.17);
-    this.drawGauge(context, 666, 198, 29, 0.9);
-    this.drawGauge(context, 340, 188, 21, 0.75);
-    this.drawValve(context, 386, 391, 20, this.time * 0.17);
-    this.drawValve(context, 696, 386, 24, -this.time * 0.12);
+  drawMechanisms(context, network) {
+    const gears = network.byId.get("gear-train");
+    const intake = network.byId.get("valve-west");
+    const outlet = network.byId.get("valve-east");
+    this.drawGear(context, 496, 349, 43, 12, gears.angle);
+    this.drawGear(context, 454, 390, 23, 10, -gears.angle * 1.5);
+    this.drawGear(context, 555, 391, 20, 10, -gears.angle * 1.7);
+    this.drawGauge(context, 666, 198, 29, network.byId.get("output-turbine").inputPressure / 100);
+    this.drawGauge(context, 340, 188, 21, gears.inputPressure / 100);
+    this.drawValve(context, 386, 391, 20, intake.angle, intake.enabled);
+    this.drawValve(context, 696, 386, 24, outlet.angle, outlet.enabled);
 
     for (let index = 0; index < 9; index += 1) {
       const pulse = 0.3 + (Math.sin(this.time * 4 + index * 2.3) + 1) * 0.35;
@@ -806,6 +1290,13 @@ class Game {
     this.selectedLevelId = "foundry";
     this.input = new Input(canvas);
     this.objects = new ObjectManager();
+    this.machineNetwork = new MachineNetwork();
+    this.machineDock = this.getElement("#machine-dock");
+    this.machineControls = this.getElement("#machine-controls");
+    this.networkOutput = this.getElement("#network-output");
+    this.machineButtons = new Map();
+    this.machineUiTimer = 0;
+    this.hoveredMachineId = null;
     this.environment = new FactoryEnvironment();
     this.sound = new SoundManager(
       this.getElement("#sound-toggle"),
@@ -820,10 +1311,17 @@ class Game {
     this.getElement("#pause-game").addEventListener("click", () => this.pauseGame());
     this.getElement("#resume-game").addEventListener("click", () => this.resumeGame());
     this.getElement("#return-to-menu").addEventListener("click", () => this.returnToMenu());
+    this.createMachineControls();
     this.canvas.addEventListener("pointerdown", () => {
       if (this.state === GameState.PLAYING) {
         this.canvas.focus();
       }
+    });
+    this.canvas.addEventListener("click", (event) => this.handleCanvasClick(event));
+    this.canvas.addEventListener("pointermove", (event) => this.handleCanvasPointerMove(event));
+    this.canvas.addEventListener("pointerleave", () => {
+      this.hoveredMachineId = null;
+      this.canvas.style.cursor = "";
     });
 
     document.querySelectorAll(".level-option").forEach((button) => {
@@ -839,6 +1337,90 @@ class Game {
     return element;
   }
 
+  createMachineControls() {
+    for (const machine of this.machineNetwork.machines) {
+      const button = document.createElement("button");
+      button.className = "machine-control";
+      button.type = "button";
+      button.dataset.machine = machine.id;
+
+      const name = document.createElement("span");
+      name.className = "machine-control-name";
+      name.textContent = machine.name;
+      const detail = document.createElement("span");
+      detail.className = "machine-control-status";
+      button.append(name, detail);
+      button.addEventListener("click", () => this.toggleMachine(machine.id));
+      this.machineControls.append(button);
+      this.machineButtons.set(machine.id, { button, detail });
+    }
+  }
+
+  refreshMachineControls() {
+    for (const machine of this.machineNetwork.machines) {
+      const control = this.machineButtons.get(machine.id);
+      const action = machine.kind === "valve"
+        ? machine.enabled ? "close" : "open"
+        : machine.enabled ? "switch off" : "switch on";
+      control.button.dataset.state = machine.stateCode;
+      control.button.setAttribute("aria-pressed", String(machine.enabled));
+      control.button.setAttribute(
+        "aria-label",
+        `${machine.name}: ${machine.status}, ${machine.metric}. Click to ${action}.`,
+      );
+      control.button.disabled = this.state !== GameState.PLAYING;
+      control.detail.textContent = `${machine.status} · ${machine.metric}`;
+    }
+
+    const turbine = this.machineNetwork.byId.get("output-turbine");
+    this.networkOutput.textContent =
+      `TURBINE OUTPUT ${Math.round(turbine.powerOutput)} KW · FEED ${Math.round(turbine.inputPressure)} PSI`;
+  }
+
+  toggleMachine(machineId) {
+    if (this.state !== GameState.PLAYING) {
+      return;
+    }
+    const machine = this.machineNetwork.byId.get(machineId);
+    if (!machine) {
+      throw new Error(`Unknown machine "${machineId}".`);
+    }
+
+    machine.toggle();
+    this.sound.play("select");
+    this.refreshMachineControls();
+  }
+
+  getCanvasPoint(event) {
+    const bounds = this.canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - bounds.left) * GAME_WIDTH / bounds.width,
+      y: (event.clientY - bounds.top) * GAME_HEIGHT / bounds.height,
+    };
+  }
+
+  handleCanvasClick(event) {
+    if (this.state !== GameState.PLAYING) {
+      return;
+    }
+    const point = this.getCanvasPoint(event);
+    const machine = this.machineNetwork.hitTest(point.x, point.y);
+    if (machine) {
+      this.toggleMachine(machine.id);
+    }
+  }
+
+  handleCanvasPointerMove(event) {
+    if (this.state !== GameState.PLAYING) {
+      this.canvas.style.cursor = "";
+      return;
+    }
+    const point = this.getCanvasPoint(event);
+    const machine = this.machineNetwork.hitTest(point.x, point.y);
+    this.hoveredMachineId = machine?.id ?? null;
+    this.canvas.style.cursor = machine ? "pointer" : "";
+  }
+
   start() {
     requestAnimationFrame((time) => this.frame(time));
   }
@@ -852,7 +1434,13 @@ class Game {
     this.handleStateInput();
     this.environment.update(deltaSeconds);
     if (this.state === GameState.PLAYING) {
+      this.machineNetwork.update(deltaSeconds);
       this.objects.update(deltaSeconds, this.input);
+      this.machineUiTimer += deltaSeconds;
+      if (this.machineUiTimer >= 0.18) {
+        this.machineUiTimer = 0;
+        this.refreshMachineControls();
+      }
     }
     this.render();
     this.input.endFrame();
@@ -889,6 +1477,7 @@ class Game {
   }
 
   startGame() {
+    this.machineNetwork.reset();
     this.objects.clear();
     this.objects.add(new Player(
       GAME_WIDTH / 2,
@@ -899,7 +1488,10 @@ class Game {
     this.menu.hidden = true;
     this.pauseScreen.hidden = true;
     this.hud.hidden = false;
+    this.machineDock.hidden = false;
+    this.machineUiTimer = 0;
     this.levelHud.textContent = LEVELS[this.selectedLevelId].name;
+    this.refreshMachineControls();
     this.sound.play("start");
     this.canvas.focus();
   }
@@ -910,6 +1502,8 @@ class Game {
     }
     this.state = GameState.PAUSED;
     this.pauseScreen.hidden = false;
+    this.canvas.style.cursor = "";
+    this.refreshMachineControls();
     this.sound.play("pause");
     this.getElement("#resume-game").focus();
   }
@@ -920,6 +1514,7 @@ class Game {
     }
     this.state = GameState.PLAYING;
     this.pauseScreen.hidden = true;
+    this.refreshMachineControls();
     this.sound.play("select");
     this.canvas.focus();
   }
@@ -927,15 +1522,18 @@ class Game {
   returnToMenu() {
     this.state = GameState.MENU;
     this.objects.clear();
+    this.machineNetwork.reset();
+    this.hoveredMachineId = null;
     this.menu.hidden = false;
     this.hud.hidden = true;
+    this.machineDock.hidden = true;
     this.pauseScreen.hidden = true;
     this.getElement("#start-game").focus();
   }
 
   render() {
     const context = this.context;
-    this.environment.render(context);
+    this.environment.render(context, this.machineNetwork, this.hoveredMachineId);
 
     if (this.state === GameState.PLAYING || this.state === GameState.PAUSED) {
       this.objects.render(context);

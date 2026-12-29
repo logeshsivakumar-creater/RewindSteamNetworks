@@ -24,7 +24,7 @@
           id="game-canvas"
           width="960"
           height="600"
-          aria-label="Game field. Move with arrow keys or WASD, and press Escape to pause."
+          aria-label="Game field. Move with arrow keys or WASD, click machinery to operate it, and press Escape to pause."
           tabindex="0"
         >
           Your browser does not support the HTML5 canvas.
@@ -43,7 +43,7 @@
 
             <div class="field-notes">
               <span class="note-icon" aria-hidden="true">01</span>
-              <p><b>FIELD MANUAL</b><br>Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys.<br>Press <kbd>ESC</kbd> to pause operations.</p>
+              <p><b>FIELD MANUAL</b><br>Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys.<br>Click machines to route steam. <kbd>ESC</kbd> pauses.</p>
             </div>
           </section>
 
@@ -99,6 +99,14 @@
           <div class="hud-mission"><span class="hud-overline">ACTIVE OPERATION</span><strong id="hud-level">THE FOUNDRY</strong></div>
           <button class="hud-pause" id="pause-game" type="button" aria-label="Pause game">Ⅱ <span>PAUSE</span></button>
         </div>
+
+        <aside class="machine-dock" id="machine-dock" aria-label="Machine network controls" hidden>
+          <div class="machine-dock-heading">
+            <p><span class="network-live-dot"></span> LIVE PRESSURE NETWORK <span class="dock-hint">SELECT A UNIT TO TOGGLE</span></p>
+            <output id="network-output" aria-live="polite">TURBINE OUTPUT 0 KW · FEED 0 PSI</output>
+          </div>
+          <div class="machine-controls" id="machine-controls"></div>
+        </aside>
 
         <section class="pause-screen" id="pause-screen" aria-label="Game paused" hidden>
           <p class="console-kicker">OPERATION ON HOLD</p>
