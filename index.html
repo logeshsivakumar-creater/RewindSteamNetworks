@@ -24,7 +24,7 @@
           id="game-canvas"
           width="960"
           height="600"
-          aria-label="Game field. Move with arrow keys or WASD, jump with Space, use E near machines, turn nearby valves with Q and E, press R to rewind the nearest machine's last action, press H to inspect machine history, click to operate machines, and use right-click or the mouse wheel to reverse valve rotation."
+          aria-label="Game field. Move with arrow keys or WASD, jump with Space, use E near machines, turn nearby valves with Q and E, press R to rewind the nearest machine's last action, use the timeline button on a machine to play or pause its recorded history, press H to inspect global machine history, click to operate machines, and use right-click or the mouse wheel to reverse valve rotation."
           tabindex="0"
         >
           Your browser does not support the HTML5 canvas.
@@ -43,7 +43,7 @@
 
             <div class="field-notes">
               <span class="note-icon" aria-hidden="true">01</span>
-              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br><kbd>E</kbd> interacts · <kbd>Q</kbd>/<kbd>E</kbd> turn nearby valves.<br><kbd>R</kbd> rewinds the nearby machine's last action · <kbd>H</kbd> history.<br>Click to operate; right-click or wheel reverses valve rotation.</p>
+              <p><b>FIELD MANUAL</b><br>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows · Jump <kbd>SPACE</kbd><br><kbd>E</kbd> interacts · <kbd>Q</kbd>/<kbd>E</kbd> turn nearby valves.<br><kbd>R</kbd> rewinds the nearby machine · <kbd>H</kbd> global history.<br>Use <b>≋</b> on a machine for its action timeline; click to operate.</p>
             </div>
           </section>
 
@@ -105,13 +105,42 @@
 
         <aside class="machine-dock" id="machine-dock" aria-label="Machine network controls" hidden>
           <div class="machine-dock-heading">
-            <p><span class="network-live-dot"></span> LIVE PRESSURE NETWORK <span class="dock-hint">OPERATE A UNIT · ↶ REWIND ITS LAST ACTION</span></p>
+            <p><span class="network-live-dot"></span> LIVE PRESSURE NETWORK <span class="dock-hint">OPERATE · ↶ UNDO · ≋ OBJECT TIMELINE</span></p>
             <output id="network-output" aria-live="polite">TURBINE OUTPUT 0 KW · FEED 0 PSI</output>
           </div>
           <div class="machine-controls" id="machine-controls"></div>
         </aside>
 
         <p class="interaction-prompt" id="interaction-prompt" role="status" aria-live="polite" hidden></p>
+
+        <section class="object-history-overlay" id="object-history-panel" hidden>
+          <div class="object-history-window" role="dialog" aria-modal="true" aria-labelledby="object-history-title">
+            <header class="object-history-header">
+              <div>
+                <p class="console-kicker">INDIVIDUAL MACHINE RECORDER · LIVE SIMULATION</p>
+                <h2 id="object-history-title"><span id="object-history-name">MACHINE</span> ACTION TIMELINE</h2>
+              </div>
+              <button class="history-close" id="close-object-history" type="button" aria-label="Close object timeline">×</button>
+            </header>
+            <p class="object-history-feedback" id="object-history-feedback" role="status" aria-live="polite">Select a marker to review a saved state. Other machines keep running.</p>
+            <div class="object-history-track" aria-label="Recorded actions for the selected machine">
+              <ol id="object-history-events"></ol>
+            </div>
+            <section class="object-history-inspector" aria-label="Selected machine state">
+              <div>
+                <h3 id="object-history-selection-label">LIVE STATE</h3>
+                <p id="object-history-selection-meta">Current machine state.</p>
+              </div>
+              <div class="object-history-state-details" id="object-history-state-details"></div>
+            </section>
+            <footer class="object-history-actions">
+              <button class="history-return" id="object-history-step-back" type="button">STEP BACK</button>
+              <button class="history-return" id="object-history-play" type="button">PLAY REVIEW</button>
+              <button class="history-restore" id="object-history-rewind" type="button">REWIND TO MARKER</button>
+              <button class="history-return" id="return-to-object-live" type="button">RETURN LIVE</button>
+            </footer>
+          </div>
+        </section>
 
         <section class="history-overlay" id="history-panel" hidden>
           <div class="history-window" role="dialog" aria-modal="true" aria-labelledby="history-title">
